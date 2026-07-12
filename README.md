@@ -3,9 +3,11 @@
 Installable WirenBoard agent for publishing controller and device telemetry to
 the UMEC platform with the UMEC MQTT Connector Protocol v3.
 
-The package installs a stock systemd service for a clean MQTT v3 agent. Runtime
-diagnostics are available through structured, secret-safe logs and normal
-systemd service state.
+The package installs one stock systemd service for a clean MQTT v3 agent. The
+same process also serves a small authenticated HTTP WebUI for controller
+management. The WebUI is a v3-only operational surface; it does not provide
+UMEC MQTT v1 protocol, API, runtime, compatibility routes, topic mappings, or
+fallback behavior.
 
 ## Protocol Behavior
 
@@ -73,6 +75,39 @@ Important non-secret settings:
   "max_p2d_entries": 128
 }
 ```
+
+The WebUI bind is explicit in public config:
+
+```json
+{
+  "web": {
+    "enabled": true,
+    "host": "0.0.0.0",
+    "port": 8088
+  }
+}
+```
+
+The default `0.0.0.0:8088` LAN bind exists because the controller package is
+required to include a WebUI. The config/status APIs require a dedicated WebUI
+bearer token stored only in `/etc/umec/umec-agent.secret.json`; static assets
+and `/healthz` are public. The agent does not open firewall rules and does not
+restart itself after a WebUI config save. A successful save returns
+`restartRequired` so an operator can restart the existing `umec-agent` service
+during an approved maintenance window.
+
+HTTP endpoints:
+
+```text
+GET /
+GET /healthz
+GET /api/v3/status
+GET /api/v3/config
+PUT /api/v3/config
+```
+
+There are no `/api/v1`, `/v1`, legacy alias, redirect, or compatibility
+handlers.
 
 ## Live Installation Gate
 

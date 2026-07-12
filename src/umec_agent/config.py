@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,9 +33,18 @@ class PlatformMqttConfig:
 
 
 @dataclass(frozen=True)
+class WebUiConfig:
+    enabled: bool = True
+    host: str = "0.0.0.0"
+    port: int = 8088
+    token: str | None = None
+
+
+@dataclass(frozen=True)
 class AgentConfig:
     local_mqtt: LocalMqttConfig
     platform: PlatformMqttConfig
+    web: WebUiConfig = field(default_factory=WebUiConfig)
     inventory_interval_sec: int = 300
     state_interval_sec: int = 30
     include_virtual_devices: bool = False
@@ -73,6 +83,19 @@ def _merge_secret(config: dict[str, Any], secret: dict[str, Any]) -> dict[str, A
         raise ValueError("secret platform section must be an object")
     platform.update({k: v for k, v in secret_platform.items() if v is not None})
     merged["platform"] = platform
+    local_mqtt = dict(merged.get("local_mqtt") or {})
+    secret_local = secret.get("local_mqtt") or {}
+    if not isinstance(secret_local, dict):
+        raise ValueError("secret local_mqtt section must be an object")
+    local_mqtt.update({k: v for k, v in secret_local.items() if v is not None})
+    merged["local_mqtt"] = local_mqtt
+    web = dict(merged.get("web") or {})
+    secret_web = secret.get("web") or {}
+    if not isinstance(secret_web, dict):
+        raise ValueError("secret web section must be an object")
+    if secret_web.get("token") is not None:
+        web["token"] = secret_web["token"]
+    merged["web"] = web
     return merged
 
 
@@ -81,25 +104,38 @@ def redacted_config(config: AgentConfig) -> dict[str, Any]:
         "local_mqtt": {
             "host": config.local_mqtt.host,
             "port": config.local_mqtt.port,
-            "username": bool(config.local_mqtt.username),
-            "password": "***" if config.local_mqtt.password else None,
+            "username_configured": bool(config.local_mqtt.username),
+            "password_configured": bool(config.local_mqtt.password),
         },
         "platform": {
             "host": config.platform.host,
             "port": config.platform.port,
             "tenant": config.platform.tenant,
             "device_id": config.platform.device_id,
-            "username": bool(config.platform.username),
-            "password": "***" if config.platform.password else None,
+            "username_configured": bool(config.platform.username),
+            "password_configured": bool(config.platform.password),
             "tls": config.platform.tls,
             "ca_file": config.platform.ca_file,
             "insecure_tls": config.platform.insecure_tls,
+        },
+        "web": {
+            "enabled": config.web.enabled,
+            "host": config.web.host,
+            "port": config.web.port,
+            "token_configured": bool(config.web.token),
         },
         "inventory_interval_sec": config.inventory_interval_sec,
         "state_interval_sec": config.state_interval_sec,
         "include_virtual_devices": config.include_virtual_devices,
         "ignored_devices": list(config.ignored_devices),
         "service_devices": list(config.service_devices),
+        "limits": {
+            "max_modules": config.max_modules,
+            "max_controls_per_module": config.max_controls_per_module,
+            "max_pending_requests": config.max_pending_requests,
+            "max_payload_bytes": config.max_payload_bytes,
+            "max_p2d_entries": config.max_p2d_entries,
+        },
     }
 
 
@@ -107,13 +143,20 @@ def load_config(
     config_path: Path = DEFAULT_CONFIG_PATH,
     secret_path: Path = DEFAULT_SECRET_PATH,
 ) -> AgentConfig:
-    raw = _merge_secret(_read_json(config_path), _read_json(secret_path))
+    return load_config_from_raw(_read_json(config_path), _read_json(secret_path))
+
+
+def load_config_from_raw(public: dict[str, Any], secret: dict[str, Any] | None = None) -> AgentConfig:
+    raw = _merge_secret(public, secret or {})
     platform_raw = raw.get("platform") or {}
     if not isinstance(platform_raw, dict):
         raise ValueError("platform section must be an object")
     local_raw = raw.get("local_mqtt") or {}
     if not isinstance(local_raw, dict):
         raise ValueError("local_mqtt section must be an object")
+    web_raw = raw.get("web") or {}
+    if not isinstance(web_raw, dict):
+        raise ValueError("web section must be an object")
 
     platform_tls = _bool(platform_raw.get("tls", True), "platform.tls")
     insecure_tls = _bool(platform_raw.get("insecure_tls", False), "platform.insecure_tls")
@@ -141,6 +184,12 @@ def load_config(
         username=_optional_string(local_raw.get("username"), "local_mqtt.username"),
         password=_optional_string(local_raw.get("password"), "local_mqtt.password"),
     )
+    web = WebUiConfig(
+        enabled=_bool(web_raw.get("enabled", True), "web.enabled"),
+        host=_bind_host(web_raw.get("host", "0.0.0.0"), "web.host"),
+        port=_port(web_raw.get("port", 8088), "web.port"),
+        token=_optional_secret_string(web_raw.get("token"), "web.token"),
+    )
 
     ignored = raw.get("ignored_devices")
     if ignored is None:
@@ -161,6 +210,7 @@ def load_config(
     return AgentConfig(
         local_mqtt=local_mqtt,
         platform=platform,
+        web=web,
         inventory_interval_sec=_positive_int(raw.get("inventory_interval_sec", 300), "inventory_interval_sec", 86400),
         state_interval_sec=_positive_int(raw.get("state_interval_sec", 30), "state_interval_sec", 86400),
         include_virtual_devices=_bool(raw.get("include_virtual_devices", False), "include_virtual_devices"),
@@ -172,6 +222,65 @@ def load_config(
         max_payload_bytes=_positive_int(raw.get("max_payload_bytes", 65536), "max_payload_bytes", 1048576),
         max_p2d_entries=_positive_int(raw.get("max_p2d_entries", 128), "max_p2d_entries", 4096),
     )
+
+
+def public_config_payload(config: AgentConfig) -> dict[str, Any]:
+    return {
+        "local_mqtt": {
+            "host": config.local_mqtt.host,
+            "port": config.local_mqtt.port,
+        },
+        "platform": {
+            "host": config.platform.host,
+            "port": config.platform.port,
+            "tenant": config.platform.tenant,
+            "device_id": config.platform.device_id,
+            "tls": config.platform.tls,
+            "ca_file": config.platform.ca_file,
+            "insecure_tls": config.platform.insecure_tls,
+        },
+        "web": {
+            "enabled": config.web.enabled,
+            "host": config.web.host,
+            "port": config.web.port,
+        },
+        "inventory_interval_sec": config.inventory_interval_sec,
+        "state_interval_sec": config.state_interval_sec,
+        "include_virtual_devices": config.include_virtual_devices,
+        "ignored_devices": list(config.ignored_devices),
+        "service_devices": list(config.service_devices),
+        "max_modules": config.max_modules,
+        "max_controls_per_module": config.max_controls_per_module,
+        "max_pending_requests": config.max_pending_requests,
+        "max_payload_bytes": config.max_payload_bytes,
+        "max_p2d_entries": config.max_p2d_entries,
+    }
+
+
+def secret_config_payload(config: AgentConfig) -> dict[str, Any]:
+    return {
+        "platform": {
+            "username": config.platform.username,
+            "password": config.platform.password,
+        },
+        "local_mqtt": {
+            "username": config.local_mqtt.username,
+            "password": config.local_mqtt.password,
+        },
+        "web": {
+            "token": config.web.token,
+        },
+    }
+
+
+def write_json_atomic(path: Path, payload: dict[str, Any], mode: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+    os.chmod(tmp, mode)
+    tmp.replace(path)
 
 
 def _bool(value: Any, field: str) -> bool:
@@ -200,9 +309,24 @@ def _optional_string(value: Any, field: str) -> str | None:
     return value
 
 
+def _optional_secret_string(value: Any, field: str) -> str | None:
+    value = _optional_string(value, field)
+    if value == "":
+        raise ValueError(f"{field} must not be empty")
+    return value
+
+
 def _identifier(value: Any, field: str, *, allow_dot: bool = False) -> str:
     if not isinstance(value, str) or not value or len(value) > 255 or "/" in value:
         raise ValueError(f"{field} must be a non-empty bounded string without /")
     if not allow_dot and value.strip() != value:
+        raise ValueError(f"{field} must not contain surrounding whitespace")
+    return value
+
+
+def _bind_host(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value or len(value) > 255 or "/" in value:
+        raise ValueError(f"{field} must be a non-empty bounded bind host")
+    if value.strip() != value:
         raise ValueError(f"{field} must not contain surrounding whitespace")
     return value

@@ -18,7 +18,8 @@ except ImportError as exc:  # pragma: no cover - startup guard
     raise SystemExit("python3-paho-mqtt is required") from exc
 
 from .commands import CommandError, P2dAction, PlatformResponse, parse_platform_payload
-from .config import AgentConfig, load_config
+from .config import DEFAULT_CONFIG_PATH, DEFAULT_SECRET_PATH, AgentConfig, load_config
+from .http import DEFAULT_WEB_ROOT, UmecHttpServer
 from .local_wb import WirenBoardSnapshot
 from .protocol import (
     MessageIds,
@@ -52,8 +53,17 @@ class RuntimeState:
 
 
 class UmecAgentService:
-    def __init__(self, config: AgentConfig) -> None:
+    def __init__(
+        self,
+        config: AgentConfig,
+        *,
+        config_path: Path = DEFAULT_CONFIG_PATH,
+        secret_path: Path = DEFAULT_SECRET_PATH,
+        web_root: Path = DEFAULT_WEB_ROOT,
+    ) -> None:
         self.config = config
+        self.config_path = config_path
+        self.secret_path = secret_path
         self.snapshot = WirenBoardSnapshot(
             ignored_devices=config.ignored_devices,
             include_virtual_devices=config.include_virtual_devices,
@@ -69,9 +79,18 @@ class UmecAgentService:
         self.local_client = mqtt.Client(client_id=f"umec-local-{config.platform.device_id}")
         self.platform_client = mqtt.Client(client_id=config.platform.device_id)
         self._configure_clients()
+        self.http_server = UmecHttpServer(
+            config=config,
+            config_path=config_path,
+            secret_path=secret_path,
+            status_provider=self.runtime_status,
+            config_updated=self._set_config_reference,
+            web_root=web_root,
+        )
 
     def run(self) -> None:
         self._connect_clients()
+        self.http_server.start()
         self.local_client.loop_start()
         self.platform_client.loop_start()
         LOGGER.info("UMEC agent started for %s/%s", self.config.platform.tenant, self.config.platform.device_id)
@@ -80,6 +99,7 @@ class UmecAgentService:
                 self._publish_due_messages()
                 self.stop_event.wait(1.0)
         finally:
+            self.http_server.stop()
             self.local_client.loop_stop()
             self.platform_client.loop_stop()
             self.local_client.disconnect()
@@ -304,9 +324,41 @@ class UmecAgentService:
 
     def _record_error(self, message: str) -> None:
         with self.lock:
-            self.state.last_error = message
+            self.state.last_error = self._redact_runtime_text(message)
             self.state.last_error_ts = time.time()
-        LOGGER.warning("%s", message)
+        LOGGER.warning("%s", self._redact_runtime_text(message))
+
+    def runtime_status(self) -> dict[str, Any]:
+        with self.lock:
+            return {
+                "localMqttConnected": self.state.local_connected,
+                "platformMqttConnected": self.state.platform_connected,
+                "rootOnline": self.state.local_connected,
+                "ackMode": self.state.ack_enabled,
+                "lastInventoryTs": self.state.last_inventory_ts or None,
+                "lastStateTs": self.state.last_state_ts or None,
+                "lastPlatformResponse": self.state.last_platform_response,
+                "lastPlatformResponseTs": self.state.last_platform_response_ts or None,
+                "lastCommandTs": self.state.last_command_ts or None,
+                "pendingRequestCount": len(self.state.pending_requests),
+                "lastError": self.state.last_error,
+                "lastErrorTs": self.state.last_error_ts or None,
+            }
+
+    def _redact_runtime_text(self, text: str) -> str:
+        redacted = text
+        for secret in (
+            self.config.platform.password,
+            self.config.local_mqtt.password,
+            self.config.web.token,
+        ):
+            if secret:
+                redacted = redacted.replace(secret, "***")
+        return redacted
+
+    def _set_config_reference(self, config: AgentConfig) -> None:
+        with self.lock:
+            self.config = config
 
 
 def main() -> None:
@@ -321,11 +373,10 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
-    config = load_config(
-        Path(args.config) if args.config else Path("/etc/umec/umec-agent.json"),
-        Path(args.secret) if args.secret else Path("/etc/umec/umec-agent.secret.json"),
-    )
-    service = UmecAgentService(config)
+    config_path = Path(args.config) if args.config else DEFAULT_CONFIG_PATH
+    secret_path = Path(args.secret) if args.secret else DEFAULT_SECRET_PATH
+    config = load_config(config_path, secret_path)
+    service = UmecAgentService(config, config_path=config_path, secret_path=secret_path)
     signal.signal(signal.SIGTERM, lambda _signum, _frame: service.stop())
     signal.signal(signal.SIGINT, lambda _signum, _frame: service.stop())
     service.run()

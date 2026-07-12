@@ -42,7 +42,6 @@ REMOVED_METADATA_TERMS = (
     "cu" + "rl",
     "v" + "1",
     "leg" + "acy",
-    "Web" + " UI",
 )
 
 REMOVED_TREE_TERMS = (
@@ -52,9 +51,6 @@ REMOVED_TREE_TERMS = (
     "included_" + "map",
     "umec_agent_" + "control",
     "http_" + "api",
-    "http_" + "host",
-    "http_" + "port",
-    "80" + "88",
 )
 
 
@@ -86,6 +82,10 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert control_members["postinst"].mode == 0o755
     assert data_members["usr/bin/umec-agent"].mode == 0o755
     assert "usr/lib/python3/dist-packages/umec_agent/protocol.py" in data_members
+    assert "usr/lib/python3/dist-packages/umec_agent/http.py" in data_members
+    assert "usr/share/umec-agent/web/index.html" in data_members
+    assert "usr/share/umec-agent/web/assets/app.js" in data_members
+    assert "usr/share/umec-agent/web/assets/app.css" in data_members
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in data_members)
     control_text = _control_text(members["control.tar.gz"])
     assert "Version: 0.1.0" in control_text
@@ -102,6 +102,7 @@ def test_debian_package_excludes_removed_control_surface(tmp_path):
     control_text = _control_text(members["control.tar.gz"])
 
     assert not any(path in data_members for path in REMOVED_PACKAGE_PATHS)
+    assert not any("/api/v1" in name or "/v1" in name for name in data_members)
     lowered_control = control_text.lower()
     assert not any(term.lower() in lowered_control for term in REMOVED_METADATA_TERMS)
 

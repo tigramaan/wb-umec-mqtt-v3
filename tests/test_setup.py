@@ -44,7 +44,11 @@ def test_setup_reads_password_stdin_and_writes_expected_modes(tmp_path, monkeypa
     secret = json.loads(secret_path.read_text(encoding="utf-8"))
     assert public["ignored_devices"] == []
     assert "password" not in json.dumps(public)
+    assert "token" not in json.dumps(public)
+    assert public["web"] == {"enabled": True, "host": "0.0.0.0", "port": 8088}
     assert secret["platform"]["password"] == "secret-token"
+    assert isinstance(secret["web"]["token"], str)
+    assert secret["web"]["token"]
     assert oct(config_path.stat().st_mode & 0o777) == "0o644"
     assert oct(secret_path.stat().st_mode & 0o777) == "0o600"
 
@@ -59,6 +63,18 @@ def test_setup_reads_permission_checked_password_file(tmp_path, monkeypatch):
 
     secret = json.loads(secret_path.read_text(encoding="utf-8"))
     assert secret["platform"]["password"] == "file-secret"
+
+
+def test_setup_reads_permission_checked_web_token_file(tmp_path, monkeypatch):
+    _config_path, secret_path = _paths(tmp_path, monkeypatch)
+    token_file = tmp_path / "web-token"
+    token_file.write_text("web-secret\n", encoding="utf-8")
+    os.chmod(token_file, 0o600)
+
+    setup.main([*_base_args(), "--web-token-file", str(token_file)])
+
+    secret = json.loads(secret_path.read_text(encoding="utf-8"))
+    assert secret["web"]["token"] == "web-secret"
 
 
 def test_setup_rejects_group_readable_password_file(tmp_path, monkeypatch):

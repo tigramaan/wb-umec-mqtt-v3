@@ -12,6 +12,11 @@
     "ca_file": null,
     "insecure_tls": false
   },
+  "web": {
+    "enabled": true,
+    "host": "0.0.0.0",
+    "port": 8088
+  },
   "inventory_interval_sec": 300,
   "state_interval_sec": 30,
   "include_virtual_devices": false,

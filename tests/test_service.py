@@ -1,8 +1,10 @@
 import json
+import threading
+import time
 from types import SimpleNamespace
 
 from umec_agent.commands import MAX_CODE_LENGTH, MAX_TARGET_ID_LENGTH, MAX_TEXT_LENGTH
-from umec_agent.config import AgentConfig, LocalMqttConfig, PlatformMqttConfig
+from umec_agent.config import AgentConfig, LocalMqttConfig, PlatformMqttConfig, WebUiConfig
 from umec_agent.service import UmecAgentService
 
 
@@ -22,6 +24,18 @@ class FakeClient:
 
     def subscribe(self, topic, qos=0):
         return (0, 1)
+
+    def connect_async(self, *args, **kwargs):
+        self.connect_args = (args, kwargs)
+
+    def loop_start(self):
+        self.looping = True
+
+    def loop_stop(self):
+        self.looping = False
+
+    def disconnect(self):
+        self.disconnected = True
 
 
 def config(**kwargs):
@@ -324,6 +338,31 @@ def test_pending_d2p_response_correlation_and_bounded_store():
     svc._on_platform_message(None, None, SimpleNamespace(payload=b'{"jsonrpc":"2.0","id":99,"result":{"accepted":1}}'))
     assert svc.state.last_platform_response == "unmatched:99"
     assert "unmatched platform response" in svc.state.last_error
+
+
+def test_service_starts_and_stops_http_thread_with_existing_lifecycle(tmp_path):
+    svc = UmecAgentService(
+        config(web=WebUiConfig(enabled=True, host="127.0.0.1", port=0, token="web-token")),
+        config_path=tmp_path / "config.json",
+        secret_path=tmp_path / "secret.json",
+        web_root=__import__("pathlib").Path("packaging/root/usr/share/umec-agent/web").resolve(),
+    )
+    svc.local_client = FakeClient()
+    svc.platform_client = FakeClient()
+
+    thread = threading.Thread(target=svc.run, name="agent-test")
+    thread.start()
+    try:
+        deadline = time.time() + 3
+        while svc.http_server.server_address is None and time.time() < deadline:
+            time.sleep(0.01)
+        assert svc.http_server.server_address is not None
+    finally:
+        svc.stop()
+        thread.join(5)
+
+    assert not thread.is_alive()
+    assert not any(item.name == "umec-http" and item.is_alive() for item in threading.enumerate())
 
 
 def test_local_echo_produces_state_delta_application_evidence():
