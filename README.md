@@ -24,8 +24,9 @@ systemd service state.
 - Read-only controls are sensors, writable non-pushbutton controls are
   parameters, and pushbutton/action controls are commands.
 - State packets have no `ack`. Mode `1` is a snapshot; mode `0` is a true
-  delta with unchanged values omitted. Root and module online fields are kept
-  as heartbeats.
+  delta with unchanged values omitted. Root online follows local MQTT
+  connectivity; child modules are not reported online while the root is
+  offline.
 - Retained WB startup values are cached for inventory/context but are not fresh
   telemetry until a non-retained broker echo is observed.
 - Active and cleared errors use stable transport codes such as
@@ -39,6 +40,7 @@ systemd service state.
   delta.
 - Firmware/OTA config is unsupported by this agent and returns
   `-32010 Unsupported mode`.
+- Stock WB pushbutton commands declare no argument support in `commandsSchema`.
 
 ## Runtime Topics
 
@@ -52,20 +54,23 @@ systemd service state.
 Public config lives in `/etc/umec/umec-agent.json`; secrets live in
 `/etc/umec/umec-agent.secret.json` with mode `0600`.
 
-By default the agent excludes `umec_agent`, includes physical devices, and also
-includes controller service devices `system`, `network`, and `wbrules` even
-when general virtual-device inclusion is disabled.
+By default the agent includes physical devices and controller service devices
+`system`, `network`, and `wbrules` even when general virtual-device inclusion is
+disabled. `ignored_devices` is available for site-specific exclusions and has an
+empty default.
 
 Important non-secret settings:
 
 ```json
 {
   "include_virtual_devices": false,
-  "ignored_devices": ["umec_agent"],
+  "ignored_devices": [],
   "service_devices": ["system", "network", "wbrules"],
   "max_modules": 256,
   "max_controls_per_module": 512,
-  "max_pending_requests": 128
+  "max_pending_requests": 128,
+  "max_payload_bytes": 65536,
+  "max_p2d_entries": 128
 }
 ```
 

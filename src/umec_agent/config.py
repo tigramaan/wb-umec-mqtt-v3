@@ -37,13 +37,14 @@ class AgentConfig:
     platform: PlatformMqttConfig
     inventory_interval_sec: int = 300
     state_interval_sec: int = 30
-    stale_after_sec: int = 120
     include_virtual_devices: bool = False
-    ignored_devices: tuple[str, ...] = field(default=("umec_agent",))
+    ignored_devices: tuple[str, ...] = field(default_factory=tuple)
     service_devices: tuple[str, ...] = field(default=("system", "network", "wbrules"))
     max_modules: int = 256
     max_controls_per_module: int = 512
     max_pending_requests: int = 128
+    max_payload_bytes: int = 65536
+    max_p2d_entries: int = 128
 
     @property
     def d2p_topic(self) -> str:
@@ -114,32 +115,36 @@ def load_config(
     if not isinstance(local_raw, dict):
         raise ValueError("local_mqtt section must be an object")
 
+    platform_tls = _bool(platform_raw.get("tls", True), "platform.tls")
+    insecure_tls = _bool(platform_raw.get("insecure_tls", False), "platform.insecure_tls")
+    ca_file = _optional_string(platform_raw.get("ca_file"), "platform.ca_file")
+    if not platform_tls and ca_file:
+        raise ValueError("platform.ca_file requires platform.tls")
+    if not platform_tls and insecure_tls:
+        raise ValueError("platform.insecure_tls requires platform.tls")
+
     platform = PlatformMqttConfig(
-        host=str(platform_raw.get("host") or ""),
-        port=int(platform_raw.get("port", 8883)),
-        tenant=str(platform_raw.get("tenant") or "umec"),
-        device_id=str(platform_raw.get("device_id") or ""),
-        username=platform_raw.get("username"),
-        password=platform_raw.get("password"),
-        tls=bool(platform_raw.get("tls", True)),
-        ca_file=platform_raw.get("ca_file"),
-        insecure_tls=bool(platform_raw.get("insecure_tls", False)),
+        host=_identifier(platform_raw.get("host"), "platform.host", allow_dot=True),
+        port=_port(platform_raw.get("port", 8883), "platform.port"),
+        tenant=_identifier(platform_raw.get("tenant", "umec"), "platform.tenant"),
+        device_id=_identifier(platform_raw.get("device_id"), "platform.device_id"),
+        username=_optional_string(platform_raw.get("username"), "platform.username"),
+        password=_optional_string(platform_raw.get("password"), "platform.password"),
+        tls=platform_tls,
+        ca_file=ca_file,
+        insecure_tls=insecure_tls,
     )
-    if not platform.host:
-        raise ValueError("platform.host is required")
-    if not platform.device_id:
-        raise ValueError("platform.device_id is required")
 
     local_mqtt = LocalMqttConfig(
-        host=str(local_raw.get("host") or "127.0.0.1"),
-        port=int(local_raw.get("port", 1883)),
-        username=local_raw.get("username"),
-        password=local_raw.get("password"),
+        host=_identifier(local_raw.get("host", "127.0.0.1"), "local_mqtt.host", allow_dot=True),
+        port=_port(local_raw.get("port", 1883), "local_mqtt.port"),
+        username=_optional_string(local_raw.get("username"), "local_mqtt.username"),
+        password=_optional_string(local_raw.get("password"), "local_mqtt.password"),
     )
 
     ignored = raw.get("ignored_devices")
     if ignored is None:
-        ignored_tuple = ("umec_agent",)
+        ignored_tuple = ()
     elif isinstance(ignored, list) and all(isinstance(item, str) for item in ignored):
         ignored_tuple = tuple(ignored)
     else:
@@ -156,13 +161,48 @@ def load_config(
     return AgentConfig(
         local_mqtt=local_mqtt,
         platform=platform,
-        inventory_interval_sec=int(raw.get("inventory_interval_sec", 300)),
-        state_interval_sec=int(raw.get("state_interval_sec", 30)),
-        stale_after_sec=int(raw.get("stale_after_sec", 120)),
-        include_virtual_devices=bool(raw.get("include_virtual_devices", False)),
+        inventory_interval_sec=_positive_int(raw.get("inventory_interval_sec", 300), "inventory_interval_sec", 86400),
+        state_interval_sec=_positive_int(raw.get("state_interval_sec", 30), "state_interval_sec", 86400),
+        include_virtual_devices=_bool(raw.get("include_virtual_devices", False), "include_virtual_devices"),
         ignored_devices=ignored_tuple,
         service_devices=service_tuple,
-        max_modules=int(raw.get("max_modules", 256)),
-        max_controls_per_module=int(raw.get("max_controls_per_module", 512)),
-        max_pending_requests=int(raw.get("max_pending_requests", 128)),
+        max_modules=_positive_int(raw.get("max_modules", 256), "max_modules", 4096),
+        max_controls_per_module=_positive_int(raw.get("max_controls_per_module", 512), "max_controls_per_module", 4096),
+        max_pending_requests=_positive_int(raw.get("max_pending_requests", 128), "max_pending_requests", 4096),
+        max_payload_bytes=_positive_int(raw.get("max_payload_bytes", 65536), "max_payload_bytes", 1048576),
+        max_p2d_entries=_positive_int(raw.get("max_p2d_entries", 128), "max_p2d_entries", 4096),
     )
+
+
+def _bool(value: Any, field: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"{field} must be a boolean")
+    return value
+
+
+def _port(value: Any, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
+        raise ValueError(f"{field} must be an integer port 1..65535")
+    return value
+
+
+def _positive_int(value: Any, field: str, upper: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= upper:
+        raise ValueError(f"{field} must be an integer 1..{upper}")
+    return value
+
+
+def _optional_string(value: Any, field: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a string")
+    return value
+
+
+def _identifier(value: Any, field: str, *, allow_dot: bool = False) -> str:
+    if not isinstance(value, str) or not value or len(value) > 255 or "/" in value:
+        raise ValueError(f"{field} must be a non-empty bounded string without /")
+    if not allow_dot and value.strip() != value:
+        raise ValueError(f"{field} must not contain surrounding whitespace")
+    return value

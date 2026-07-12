@@ -54,9 +54,13 @@ def test_inventory_contains_exact_deviceinfo_and_model_contract():
         assert "vendorCode" not in model
         definition = model["definition"]
         assert set(("sensorsSchema", "parametersSchema", "commandsSchema")).issubset(definition)
+        assert definition["metadata"]["capabilities"]["firmwareUpdate"] is False
+    root_model = next(model for model in params["models"] if model["modelCode"] == "wirenboard-controller")
+    assert root_model["definition"]["commandsSchema"] == {}
     gpio_model = next(model for model in params["models"] if model["modelCode"] == "wb_gpio")
     assert "k1" in gpio_model["definition"]["parametersSchema"]
     assert "reboot" in gpio_model["definition"]["commandsSchema"]
+    assert gpio_model["definition"]["commandsSchema"]["reboot"]["metadata"]["args"] == []
 
 
 def test_module_local_code_collision_guard_and_equal_codes_in_two_modules():
@@ -96,7 +100,10 @@ def test_snapshot_delta_unchanged_omission_error_clear_and_module_recovery():
     snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/error", "1", ts=213)
     active = build_state(config(), snap, message_id=14, mode=0, tracker=tracker, now=214)
     msw = next(module for module in active["params"]["modules"] if module["id"] == "wb-msw-v4_137")
-    assert msw["errors"] == [{"code": "sensor_disconnected", "state": 1}]
+    assert msw["sensors"] == [
+        {"code": "temperature", "number": 25.0, "errors": [{"code": "sensor_disconnected", "state": 1}]}
+    ]
+    assert "errors" not in msw
 
     snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/error", "0", ts=215)
     snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "25.5", ts=216)
@@ -130,6 +137,13 @@ def test_retained_value_is_not_fresh_until_non_retained_echo():
     snap.update_topic("/devices/dev/controls/Temp", "20.0", ts=102, retain=False)
     delta = build_state(config(), snap, message_id=2, mode=0, tracker=tracker, now=103)
     assert delta["params"]["modules"][0]["sensors"] == [{"code": "temp", "number": 20.0}]
+
+
+def test_root_online_is_explicit_and_suppresses_child_online():
+    snap = snapshot()
+    message = build_state(config(), snap, message_id=1, mode=1, tracker=StateTracker(), root_online=0)
+    assert message["params"]["device"] == {"id": "wb-aw4otjo3-v3", "online": 0}
+    assert all(module["online"] == 0 for module in message["params"]["modules"])
 
 
 def test_value_guards_for_finite_flag_and_base64():

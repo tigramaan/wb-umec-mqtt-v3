@@ -19,6 +19,9 @@ class FakeClient:
         self.published.append((topic, payload, qos, retain))
         return FakePublishInfo(self.rc)
 
+    def subscribe(self, topic, qos=0):
+        return (0, 1)
+
 
 def config(**kwargs):
     return AgentConfig(
@@ -98,6 +101,120 @@ def test_local_publish_failure_returns_error_ack_and_no_success():
     assert "accepted" not in ack
 
 
+def test_parse_time_firmware_error_is_correlated_and_has_no_local_write():
+    svc = service()
+    svc._on_platform_message(
+        None,
+        None,
+        msg(
+            {
+                "jsonrpc": "2.0",
+                "method": "config",
+                "id": 61,
+                "params": {
+                    "timestamp": 1,
+                    "firmware": {"url": "https://fw.example/root.bin", "hash": "sha256:abc"},
+                },
+            }
+        ),
+    )
+
+    assert svc.local_client.published == []
+    assert [json.loads(item[1]) for item in svc.platform_client.published] == [
+        {"jsonrpc": "2.0", "id": 61, "error": {"code": -32010, "message": "Unsupported mode"}}
+    ]
+
+
+def test_module_firmware_error_is_correlated_and_has_no_success_or_local_write():
+    svc = service()
+    svc._on_platform_message(
+        None,
+        None,
+        msg(
+            {
+                "jsonrpc": "2.0",
+                "method": "config",
+                "id": 62,
+                "params": {
+                    "timestamp": 1,
+                    "modules": [{"id": "dev-a", "firmware": {"url": "https://fw.example/module.bin"}}],
+                },
+            }
+        ),
+    )
+
+    assert svc.local_client.published == []
+    assert [json.loads(item[1]) for item in svc.platform_client.published] == [
+        {"jsonrpc": "2.0", "id": 62, "error": {"code": -32010, "message": "Unsupported mode"}}
+    ]
+
+
+def test_unsupported_command_args_are_target_error_not_parse_error_and_no_local_write():
+    svc = service()
+    seed_relay(svc)
+    svc.snapshot.update_topic("/devices/dev-a/controls/Reboot/meta/type", "pushbutton")
+    svc.snapshot.update_topic("/devices/dev-a/controls/Reboot/meta/readonly", "false")
+
+    svc._on_platform_message(
+        None,
+        None,
+        msg(
+            {
+                "jsonrpc": "2.0",
+                "method": "commands",
+                "id": 63,
+                "params": {
+                    "timestamp": 1,
+                    "modules": [
+                        {
+                            "id": "dev-a",
+                            "commands": [
+                                {
+                                    "code": "reboot",
+                                    "args": [{"code": "a", "str": "1"}, {"code": "b", "str": "2"}],
+                                }
+                            ],
+                        }
+                    ],
+                },
+            }
+        ),
+    )
+
+    assert svc.local_client.published == []
+    ack = json.loads(svc.platform_client.published[-1][1])
+    assert ack == {
+        "jsonrpc": "2.0",
+        "id": 63,
+        "error": {"code": -32602, "message": "unsupported command args: dev-a/reboot"},
+    }
+
+
+def test_root_target_error_is_correlated_and_has_no_local_write():
+    svc = service()
+    seed_relay(svc)
+
+    svc._on_platform_message(
+        None,
+        None,
+        msg(
+            {
+                "jsonrpc": "2.0",
+                "method": "commands",
+                "id": 64,
+                "params": {"timestamp": 1, "parameters": [{"code": "relay", "str": "1"}]},
+            }
+        ),
+    )
+
+    assert svc.local_client.published == []
+    assert json.loads(svc.platform_client.published[-1][1]) == {
+        "jsonrpc": "2.0",
+        "id": 64,
+        "error": {"code": -32602, "message": "unsupported root target: relay"},
+    }
+
+
 def test_ack_disabled_processes_without_response_and_ack_config_state_changes():
     svc = service()
     seed_relay(svc)
@@ -155,3 +272,22 @@ def test_local_echo_produces_state_delta_application_evidence():
     state = json.loads(svc.platform_client.published[-1][1])
     module = next(module for module in state["params"]["modules"] if module["id"] == "dev-a")
     assert module["parameters"] == [{"code": "relay", "str": "1"}]
+
+
+def test_local_connectivity_marks_root_state_dirty_and_controls_child_online():
+    svc = service()
+    seed_relay(svc)
+
+    svc._on_local_disconnect(None, None, 0)
+    assert svc.state.state_dirty is True
+    svc._publish_state(mode=1)
+    offline = json.loads(svc.platform_client.published[-1][1])
+    assert offline["params"]["device"]["online"] == 0
+    assert all(module["online"] == 0 for module in offline["params"]["modules"])
+
+    svc.platform_client.published.clear()
+    svc._on_local_connect(svc.local_client, None, {}, 0)
+    svc._publish_state(mode=1)
+    online = json.loads(svc.platform_client.published[-1][1])
+    assert online["params"]["device"]["online"] == 1
+    assert any(module["online"] == 1 for module in online["params"]["modules"])

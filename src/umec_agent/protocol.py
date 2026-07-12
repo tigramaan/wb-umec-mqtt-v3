@@ -62,7 +62,7 @@ def build_inventory(
             "modelCode": "wirenboard-controller",
         },
         "modules": modules,
-        "models": _build_models(snapshot.module_devices()),
+        "models": _build_models(snapshot.module_devices(), root_model_code="wirenboard-controller"),
     }
     return message
 
@@ -75,16 +75,19 @@ def build_state(
     mode: int = 0,
     tracker: StateTracker | None = None,
     now: float | None = None,
+    root_online: int = 1,
 ) -> dict[str, Any]:
     if mode not in (0, 1):
         raise ProtocolError("state mode must be 0 or 1")
     if mode == 1 and tracker:
         tracker.reset()
     ts = int(now or time.time())
-    device_state = {"id": config.platform.device_id, "online": 1}
+    if root_online not in (0, 1):
+        raise ProtocolError("root_online must be 0 or 1")
+    device_state = {"id": config.platform.device_id, "online": root_online}
     modules = []
     for device in snapshot.module_devices():
-        entry = _module_state(device, mode=mode, tracker=tracker)
+        entry = _module_state(device, mode=mode, tracker=tracker, root_online=root_online)
         if mode == 1 or _has_delta_content(entry):
             modules.append(entry)
     message = _request("state", message_id)
@@ -140,8 +143,18 @@ def _model_code(device: DeviceState) -> str:
     return stable_code(str(device.meta.get("device_type") or device.meta.get("hw") or device.id))
 
 
-def _build_models(devices: list[DeviceState]) -> list[dict[str, Any]]:
-    models: dict[str, dict[str, Any]] = {}
+def _build_models(devices: list[DeviceState], *, root_model_code: str) -> list[dict[str, Any]]:
+    models: dict[str, dict[str, Any]] = {
+        root_model_code: {
+            "modelCode": root_model_code,
+            "definition": {
+                "sensorsSchema": {},
+                "parametersSchema": {},
+                "commandsSchema": {},
+                "metadata": {"source": "wirenboard", "capabilities": {"firmwareUpdate": False}},
+            },
+        }
+    }
     for device in devices:
         model_code = _model_code(device)
         model = models.setdefault(
@@ -152,7 +165,7 @@ def _build_models(devices: list[DeviceState]) -> list[dict[str, Any]]:
                     "sensorsSchema": {},
                     "parametersSchema": {},
                     "commandsSchema": {},
-                    "metadata": {"source": "wirenboard"},
+                    "metadata": {"source": "wirenboard", "capabilities": {"firmwareUpdate": False}},
                 },
             },
         )
@@ -181,6 +194,7 @@ def _control_schema(control: ControlState) -> dict[str, Any]:
         "metadata": {
             "sourceId": control.control_id,
             "labelKey": control.label_key(),
+            **({"args": []} if control.is_command else {}),
         },
     }
 
@@ -190,17 +204,20 @@ def _module_state(
     *,
     mode: int,
     tracker: StateTracker | None,
+    root_online: int,
 ) -> dict[str, Any]:
     module_id = device.id
-    entry: dict[str, Any] = {"id": module_id, "online": device.online}
+    module_online = device.online if root_online else 0
+    entry: dict[str, Any] = {"id": module_id, "online": module_online}
     if tracker:
-        tracker.sent_online[module_id] = device.online
+        tracker.sent_online[module_id] = module_online
     sensors = []
     parameters = []
     errors = _device_errors(device, mode=mode, tracker=tracker)
     for control in sorted(device.controls.values(), key=lambda item: item.control_id):
         control_errors = _control_errors(module_id, control, mode=mode, tracker=tracker)
-        if control.is_sensor and _should_send_value(module_id, "sensor", control, mode, tracker):
+        should_send_sensor = control.is_sensor and _should_send_value(module_id, "sensor", control, mode, tracker)
+        if control.is_sensor and (should_send_sensor or control_errors):
             sensor_entry = _sensor_entry(control)
             if control_errors:
                 sensor_entry["errors"] = control_errors

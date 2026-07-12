@@ -140,7 +140,7 @@ class WirenBoardSnapshot:
     def __init__(
         self,
         *,
-        ignored_devices: tuple[str, ...] = ("umec_agent",),
+        ignored_devices: tuple[str, ...] = (),
         include_virtual_devices: bool = False,
         service_devices: tuple[str, ...] = tuple(SERVICE_DEVICES),
         max_modules: int = 256,

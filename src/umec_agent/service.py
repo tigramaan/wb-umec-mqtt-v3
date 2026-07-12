@@ -120,6 +120,7 @@ class UmecAgentService:
     def _on_local_connect(self, client: mqtt.Client, _userdata: Any, _flags: dict[str, Any], rc: int) -> None:
         with self.lock:
             self.state.local_connected = rc == 0
+            self.state.state_dirty = True
         if rc != 0:
             self._record_error(f"local MQTT connect failed rc={rc}")
             return
@@ -129,6 +130,7 @@ class UmecAgentService:
     def _on_local_disconnect(self, _client: mqtt.Client, _userdata: Any, rc: int) -> None:
         with self.lock:
             self.state.local_connected = False
+            self.state.state_dirty = True
         if rc != 0:
             self._record_error(f"local MQTT disconnected rc={rc}")
 
@@ -167,7 +169,12 @@ class UmecAgentService:
         try:
             with self.lock:
                 ack_enabled = self.state.ack_enabled
-            parsed = parse_platform_payload(msg.payload, ack_enabled=ack_enabled)
+            parsed = parse_platform_payload(
+                msg.payload,
+                ack_enabled=ack_enabled,
+                max_payload_bytes=self.config.max_payload_bytes,
+                max_entries=self.config.max_p2d_entries,
+            )
             if isinstance(parsed, PlatformResponse):
                 self._handle_platform_response(parsed)
                 return
@@ -179,6 +186,7 @@ class UmecAgentService:
                 self._publish_p2d_ack(build_success_response(request_id))
         except CommandError as exc:
             self._record_error(exc.message)
+            request_id = request_id if request_id is not None else exc.request_id
             if request_id is not None and (should_ack or self.state.ack_enabled):
                 self._publish_p2d_ack(build_error_response(request_id, exc.code, exc.message))
         except Exception as exc:  # noqa: BLE001
@@ -209,6 +217,7 @@ class UmecAgentService:
     def _apply_writes(self, action: P2dAction) -> None:
         with self.lock:
             command_map = self.snapshot.command_map()
+        publish_plan: list[tuple[str, str]] = []
         for write in action.writes:
             if write.module_id is None:
                 raise CommandError(-32602, f"unsupported root target: {write.code}")
@@ -218,8 +227,11 @@ class UmecAgentService:
             device_id, control_id, kind = target
             if kind != write.kind:
                 raise CommandError(-32602, f"unsupported {write.kind} target: {write.module_id}/{write.code}")
-            topic = f"/devices/{device_id}/controls/{control_id}/on"
-            info = self.local_client.publish(topic, payload=write.value, qos=1, retain=False)
+            if write.kind == "command" and write.args:
+                raise CommandError(-32602, f"unsupported command args: {write.module_id}/{write.code}")
+            publish_plan.append((f"/devices/{device_id}/controls/{control_id}/on", write.value))
+        for topic, value in publish_plan:
+            info = self.local_client.publish(topic, payload=value, qos=1, retain=False)
             self._check_publish_info(info, "local command")
 
     def _publish_due_messages(self) -> None:
@@ -260,6 +272,7 @@ class UmecAgentService:
                 message_id=message_id,
                 mode=mode,
                 tracker=self.tracker,
+                root_online=1 if self.state.local_connected else 0,
             )
         self._publish_d2p(message, kind="state")
         with self.lock:

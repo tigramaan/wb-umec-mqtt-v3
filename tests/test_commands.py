@@ -29,7 +29,7 @@ def test_accepts_pdf_top_level_commands_with_typed_targets():
 
 def test_rejects_device_path_duplicate_unknown_sections_and_bad_ids():
     base = {"jsonrpc": "2.0", "method": "commands", "id": 1, "params": {"timestamp": 1}}
-    with pytest.raises(CommandError, match="params.device"):
+    with pytest.raises(CommandError, match="Invalid params"):
         extract_p2d_action({**base, "params": {"timestamp": 1, "device": {"parameters": []}}})
     with pytest.raises(CommandError, match="duplicate"):
         extract_p2d_action(
@@ -64,21 +64,33 @@ def test_command_argument_and_parameter_shapes_are_strict():
                 },
             }
         )
-    with pytest.raises(CommandError, match="unsupported command argument"):
+    action = extract_p2d_action(
+        {
+            "jsonrpc": "2.0",
+            "method": "commands",
+            "params": {
+                "timestamp": 1,
+                "modules": [
+                    {
+                        "id": "dev",
+                        "commands": [
+                            {"code": "set", "args": [{"code": "a", "str": "1"}, {"code": "b", "str": "2"}]}
+                        ],
+                    }
+                ],
+            },
+        }
+    )
+    assert [(arg.code, arg.value) for arg in action.writes[0].args] == [("a", "1"), ("b", "2")]
+
+    with pytest.raises(CommandError, match="duplicate command argument"):
         extract_p2d_action(
             {
                 "jsonrpc": "2.0",
                 "method": "commands",
                 "params": {
                     "timestamp": 1,
-                    "modules": [
-                        {
-                            "id": "dev",
-                            "commands": [
-                                {"code": "set", "args": [{"code": "a", "str": "1"}, {"code": "b", "str": "2"}]}
-                            ],
-                        }
-                    ],
+                    "modules": [{"id": "dev", "commands": [{"code": "set", "args": [{"code": "a", "str": "1"}, {"code": "a", "str": "2"}]}]}],
                 },
             }
         )
@@ -105,12 +117,33 @@ def test_ack_on_off_and_unsupported_firmware_config():
             ack_enabled=1,
         )
     assert err.value.code == -32010
+    assert err.value.request_id == 8
     with pytest.raises(CommandError) as module_err:
         parse_platform_payload(
             b'{"jsonrpc":"2.0","method":"config","id":9,"params":{"timestamp":1,"modules":[{"id":"m","firmware":{"url":"https://fw"}}]}}',
             ack_enabled=1,
         )
     assert module_err.value.code == -32010
+    assert module_err.value.request_id == 9
+
+
+def test_valid_request_id_is_carried_on_parse_time_errors():
+    for payload, code in [
+        (b'{"jsonrpc":"2.0","method":"telemetry","id":44,"params":{"timestamp":1}}', -32601),
+        (b'{"jsonrpc":"2.0","method":"commands","id":45,"params":{"timestamp":1,"bogus":[]}}', -32602),
+        (
+            b'{"jsonrpc":"2.0","method":"commands","id":46,"params":{"timestamp":1,"modules":[{"id":"m","parameters":[{"code":"p","str":"1"},{"code":"p","str":"2"}]}]}}',
+            -32602,
+        ),
+    ]:
+        with pytest.raises(CommandError) as err:
+            parse_platform_payload(payload, ack_enabled=1)
+        assert err.value.code == code
+        assert err.value.request_id in (44, 45, 46)
+
+    with pytest.raises(CommandError) as invalid_id:
+        parse_platform_payload(b'{"jsonrpc":"2.0","method":"telemetry","id":"44","params":{"timestamp":1}}', ack_enabled=1)
+    assert invalid_id.value.request_id is None
 
 
 def test_responses_are_classified_and_invalid_payloads_rejected():

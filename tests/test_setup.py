@@ -1,0 +1,71 @@
+import io
+import json
+import os
+
+import pytest
+
+from umec_agent import setup
+
+
+def _paths(tmp_path, monkeypatch):
+    config = tmp_path / "umec-agent.json"
+    secret = tmp_path / "umec-agent.secret.json"
+    monkeypatch.setattr(setup, "CONFIG_PATH", config)
+    monkeypatch.setattr(setup, "SECRET_PATH", secret)
+    return config, secret
+
+
+def _base_args():
+    return [
+        "--host",
+        "iot.umec.space",
+        "--tenant",
+        "tenant-a",
+        "--device-id",
+        "wb-aw4otjo3-v3",
+        "--username",
+        "user",
+    ]
+
+
+def test_setup_rejects_password_argv(tmp_path, monkeypatch):
+    _paths(tmp_path, monkeypatch)
+    with pytest.raises(SystemExit):
+        setup.main([*_base_args(), "--password", "secret"])
+
+
+def test_setup_reads_password_stdin_and_writes_expected_modes(tmp_path, monkeypatch):
+    config_path, secret_path = _paths(tmp_path, monkeypatch)
+    monkeypatch.setattr(setup.sys, "stdin", io.StringIO("secret-token\n"))
+
+    setup.main([*_base_args(), "--password-stdin"])
+
+    public = json.loads(config_path.read_text(encoding="utf-8"))
+    secret = json.loads(secret_path.read_text(encoding="utf-8"))
+    assert public["ignored_devices"] == []
+    assert "password" not in json.dumps(public)
+    assert secret["platform"]["password"] == "secret-token"
+    assert oct(config_path.stat().st_mode & 0o777) == "0o644"
+    assert oct(secret_path.stat().st_mode & 0o777) == "0o600"
+
+
+def test_setup_reads_permission_checked_password_file(tmp_path, monkeypatch):
+    _config_path, secret_path = _paths(tmp_path, monkeypatch)
+    password_file = tmp_path / "password"
+    password_file.write_text("file-secret\n", encoding="utf-8")
+    os.chmod(password_file, 0o600)
+
+    setup.main([*_base_args(), "--password-file", str(password_file)])
+
+    secret = json.loads(secret_path.read_text(encoding="utf-8"))
+    assert secret["platform"]["password"] == "file-secret"
+
+
+def test_setup_rejects_group_readable_password_file(tmp_path, monkeypatch):
+    _paths(tmp_path, monkeypatch)
+    password_file = tmp_path / "password"
+    password_file.write_text("file-secret\n", encoding="utf-8")
+    os.chmod(password_file, 0o640)
+
+    with pytest.raises(SystemExit, match="must not be readable"):
+        setup.main([*_base_args(), "--password-file", str(password_file)])

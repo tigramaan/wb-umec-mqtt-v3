@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from umec_agent.config import load_config, redacted_config
 
 
@@ -24,9 +26,37 @@ def test_config_validation_defaults_service_devices_and_redacts_secrets(tmp_path
     )
 
     config = load_config(public, secret)
-    assert config.ignored_devices == ("umec_agent",)
+    assert config.ignored_devices == ()
     assert config.service_devices == ("system", "network", "wbrules")
+    assert config.max_payload_bytes == 65536
+    assert config.max_p2d_entries == 128
     redacted = redacted_config(config)
     assert redacted["platform"]["username"] is True
     assert redacted["platform"]["password"] == "***"
     assert "secret-token" not in json.dumps(redacted)
+
+
+def test_config_rejects_out_of_bounds_and_truthy_string_coercion(tmp_path):
+    public = tmp_path / "config.json"
+    secret = tmp_path / "secret.json"
+    secret.write_text("{}", encoding="utf-8")
+
+    base = {
+        "platform": {
+            "host": "iot.umec.space",
+            "tenant": "tenant-a",
+            "device_id": "wb",
+        }
+    }
+    for patch, message in [
+        ({"platform": {**base["platform"], "port": 70000}}, "platform.port"),
+        ({"platform": {**base["platform"], "device_id": "bad/id"}}, "platform.device_id"),
+        ({"platform": {**base["platform"], "tls": "true"}}, "platform.tls"),
+        ({"platform": {**base["platform"], "tls": False, "ca_file": "/tmp/ca.pem"}}, "ca_file"),
+        ({**base, "include_virtual_devices": "false"}, "include_virtual_devices"),
+        ({**base, "state_interval_sec": 0}, "state_interval_sec"),
+        ({**base, "max_payload_bytes": 1048577}, "max_payload_bytes"),
+    ]:
+        public.write_text(json.dumps(patch), encoding="utf-8")
+        with pytest.raises(ValueError, match=message):
+            load_config(public, secret)
