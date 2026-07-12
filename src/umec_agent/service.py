@@ -15,7 +15,7 @@ try:
 except ImportError as exc:  # pragma: no cover - startup guard
     raise SystemExit("python3-paho-mqtt is required") from exc
 
-from .commands import CommandError, extract_command_writes
+from .commands import CommandError, extract_p2d_action
 from .config import AgentConfig, load_config
 from .http_api import AgentHttpServer
 from .local_wb import WirenBoardSnapshot
@@ -40,6 +40,7 @@ class RuntimeState:
     last_state_ts: float = 0.0
     last_error: str | None = None
     webui_enabled: bool = True
+    ack_enabled: int = 1
 
 
 class UmecAgentService:
@@ -102,6 +103,7 @@ class UmecAgentService:
             "last_inventory_ts": int(self.state.last_inventory_ts or 0),
             "last_state_ts": int(self.state.last_state_ts or 0),
             "last_error": self.state.last_error,
+            "ack_enabled": self.state.ack_enabled,
             "devices": devices,
             "included_map": {item["id"]: True for item in devices},
         }
@@ -173,9 +175,11 @@ class UmecAgentService:
             message = json.loads(msg.payload.decode("utf-8"))
             if not isinstance(message, dict):
                 raise CommandError(-32600, "JSON-RPC message must be an object")
-            writes = extract_command_writes(message)
-            self._apply_writes(writes)
-            if "id" in message:
+            action = extract_p2d_action(message)
+            if action.ack_enabled is not None:
+                self.state.ack_enabled = action.ack_enabled
+            self._apply_writes(list(action.writes))
+            if self.state.ack_enabled and "id" in message:
                 self._publish_p2d_ack(build_success_response(message["id"]))
         except CommandError as exc:
             self._record_error(exc.message)
@@ -183,10 +187,12 @@ class UmecAgentService:
                 request_id = json.loads(msg.payload.decode("utf-8")).get("id")
             except Exception:  # noqa: BLE001
                 request_id = None
-            self._publish_p2d_ack(build_error_response(request_id, exc.code, exc.message))
+            if self.state.ack_enabled:
+                self._publish_p2d_ack(build_error_response(request_id, exc.code, exc.message))
         except Exception as exc:  # noqa: BLE001
             self._record_error(f"platform message failed: {exc}")
-            self._publish_p2d_ack(build_error_response(None, -32050, "Internal device error"))
+            if self.state.ack_enabled:
+                self._publish_p2d_ack(build_error_response(None, -32050, "Internal device error"))
 
     def _apply_writes(self, writes: list[tuple[str, str]]) -> None:
         command_map = self.snapshot.command_map()
