@@ -1,0 +1,28 @@
+from umec_agent.local_wb import WirenBoardSnapshot, coerce_payload, stable_code
+
+
+def test_stable_code_normalizes_wb_names():
+    assert stable_code("WB-MSW v4 / Temperature") == "wb_msw_v4_temperature"
+
+
+def test_payload_coercion():
+    assert coerce_payload(b"22.5") == 22.5
+    assert coerce_payload(b"1") == 1
+    assert coerce_payload(b"true") is True
+    assert coerce_payload("online") == "online"
+
+
+def test_snapshot_collects_physical_device_controls():
+    snapshot = WirenBoardSnapshot(ignored_devices=("umec_agent",), include_virtual_devices=False)
+    snapshot.update_topic("/devices/wb-msw-v4_137/meta/name", "WB-MSWv4 #137", ts=100)
+    snapshot.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/type", "temperature", ts=100)
+    snapshot.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/readonly", "true", ts=100)
+    snapshot.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "24.2", ts=100)
+
+    modules = snapshot.module_devices()
+
+    assert len(modules) == 1
+    assert modules[0].display_name() == "WB-MSWv4 #137"
+    control = modules[0].controls["Temperature"]
+    assert control.value == 24.2
+    assert control.readonly is True

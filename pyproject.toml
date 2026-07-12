@@ -1,0 +1,16 @@
+[project]
+name = "wb-umec-mqtt-v3-agent"
+version = "0.1.0"
+description = "WirenBoard UMEC MQTT v3 agent"
+requires-python = ">=3.9"
+dependencies = [
+  "paho-mqtt>=1.6",
+]
+
+[project.scripts]
+umec-agent = "umec_agent.service:main"
+umec-agent-setup = "umec_agent.setup:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/python3 -m umec_agent.service "$@"

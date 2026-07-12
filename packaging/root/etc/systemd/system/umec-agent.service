@@ -1,0 +1,16 @@
+[Unit]
+Description=UMEC MQTT v3 WirenBoard agent
+After=network-online.target mosquitto.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/umec-agent
+Restart=always
+RestartSec=5
+User=root
+Group=root
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

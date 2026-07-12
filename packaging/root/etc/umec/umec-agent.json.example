@@ -1,0 +1,21 @@
+{
+  "local_mqtt": {
+    "host": "127.0.0.1",
+    "port": 1883
+  },
+  "platform": {
+    "host": "iot.umec.space",
+    "port": 8883,
+    "tenant": "tenant-a",
+    "device_id": "wb-aw4otjo3-v3",
+    "tls": true,
+    "ca_file": null,
+    "insecure_tls": false
+  },
+  "http_host": "127.0.0.1",
+  "http_port": 8088,
+  "inventory_interval_sec": 300,
+  "state_interval_sec": 30,
+  "stale_after_sec": 120,
+  "include_virtual_devices": false
+}
