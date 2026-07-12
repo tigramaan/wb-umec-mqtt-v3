@@ -27,7 +27,7 @@ def test_accepts_pdf_top_level_commands_with_typed_targets():
     ]
 
 
-def test_rejects_legacy_device_path_duplicate_unknown_sections_and_bad_ids():
+def test_rejects_device_path_duplicate_unknown_sections_and_bad_ids():
     base = {"jsonrpc": "2.0", "method": "commands", "id": 1, "params": {"timestamp": 1}}
     with pytest.raises(CommandError, match="params.device"):
         extract_p2d_action({**base, "params": {"timestamp": 1, "device": {"parameters": []}}})

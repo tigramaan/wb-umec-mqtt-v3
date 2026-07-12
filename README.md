@@ -3,9 +3,9 @@
 Installable WirenBoard agent for publishing controller and device telemetry to
 the UMEC platform with the UMEC MQTT Connector Protocol v3.
 
-The package preserves the local UMEC Agent v1 control surface in WirenBoard
-Web UI (`umec_agent` virtual device, `umec-agent.service`, and
-`http://127.0.0.1:8088/api/status`) while replacing only the cloud protocol.
+The package installs a stock systemd service for a clean MQTT v3 agent. Runtime
+diagnostics are available through structured, secret-safe logs and normal
+systemd service state.
 
 ## Protocol Behavior
 
@@ -32,7 +32,7 @@ Web UI (`umec_agent` virtual device, `umec-agent.service`, and
   `device_failure` and `sensor_disconnected`; localized WB strings are never
   used as error codes.
 - P2D accepts only top-level PDF `commands` and `config` sections plus
-  `modules[]`. Legacy `params.device` and global/direct command fallbacks are
+  `modules[]`. `params.device` and global/direct command fallbacks are
   rejected.
 - ACK success means only `{"accepted":1}` after the local MQTT publish request
   was accepted. Application is shown later by the WB echo and following state
@@ -100,15 +100,3 @@ The build script writes `dist/wb-umec-mqtt-v3-agent_0.1.0_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes.
-
-## Local Status API
-
-The local status API remains:
-
-```bash
-curl http://127.0.0.1:8088/api/status
-```
-
-It reports the v1-compatible status fields plus non-secret v3 diagnostics such
-as pending request count, inventory/state dirtiness, last platform response,
-ACK state, and last error time.

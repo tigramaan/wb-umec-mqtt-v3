@@ -29,7 +29,6 @@ def config(**kwargs):
             device_id="wb-aw4otjo3-v3",
             tls=False,
         ),
-        http_port=0,
         **kwargs,
     )
 

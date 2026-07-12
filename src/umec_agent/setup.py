@@ -39,8 +39,6 @@ def main() -> None:
             "ca_file": args.ca_file,
             "insecure_tls": args.insecure_tls,
         },
-        "http_host": "127.0.0.1",
-        "http_port": 8088,
         "inventory_interval_sec": 300,
         "state_interval_sec": 30,
         "stale_after_sec": 120,

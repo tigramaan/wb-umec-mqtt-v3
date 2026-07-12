@@ -1,7 +1,9 @@
 import gzip
 import io
+import re
 import subprocess
 import tarfile
+from pathlib import Path
 
 
 def _ar_members(path):
@@ -26,6 +28,48 @@ def _tar_names(blob):
         return {member.name: member for member in tar.getmembers()}
 
 
+def _control_text(blob):
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(blob))) as tar:
+        return tar.extractfile("control").read().decode("utf-8")
+
+
+REMOVED_PACKAGE_PATHS = (
+    "etc/" + "wb-" + "rules/" + "umec_agent_" + "control.js",
+    "usr/lib/python3/dist-packages/umec_agent/" + "http_" + "api.py",
+)
+
+REMOVED_METADATA_TERMS = (
+    "cu" + "rl",
+    "v" + "1",
+    "leg" + "acy",
+    "Web" + " UI",
+)
+
+REMOVED_TREE_TERMS = (
+    "ble_" + "advertising",
+    "cloud_" + "connected",
+    "mqtt_" + "connected",
+    "included_" + "map",
+    "umec_agent_" + "control",
+    "http_" + "api",
+    "http_" + "host",
+    "http_" + "port",
+    "80" + "88",
+)
+
+
+def _tracked_product_files():
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        ["git", "ls-files", "README.md", "docs", "packaging", "src", "tools"],
+        cwd=root,
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+    return [path for line in result.stdout.splitlines() if (path := root / line).exists()]
+
+
 def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     out = tmp_path / "dist"
     subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
@@ -43,8 +87,30 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert data_members["usr/bin/umec-agent"].mode == 0o755
     assert "usr/lib/python3/dist-packages/umec_agent/protocol.py" in data_members
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in data_members)
-    control_text = tarfile.open(fileobj=io.BytesIO(gzip.decompress(members["control.tar.gz"]))).extractfile(
-        "control"
-    ).read().decode("utf-8")
+    control_text = _control_text(members["control.tar.gz"])
     assert "Version: 0.1.0" in control_text
     assert "python3-paho-mqtt" in control_text
+
+
+def test_debian_package_excludes_removed_control_surface(tmp_path):
+    out = tmp_path / "dist"
+    subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
+    deb = out / "wb-umec-mqtt-v3-agent_0.1.0_all.deb"
+
+    members = _ar_members(deb)
+    data_members = _tar_names(members["data.tar.gz"])
+    control_text = _control_text(members["control.tar.gz"])
+
+    assert not any(path in data_members for path in REMOVED_PACKAGE_PATHS)
+    lowered_control = control_text.lower()
+    assert not any(term.lower() in lowered_control for term in REMOVED_METADATA_TERMS)
+
+
+def test_product_tree_excludes_removed_control_surface_terms():
+    pattern = re.compile("|".join(re.escape(term) for term in REMOVED_TREE_TERMS), re.IGNORECASE)
+    hits = []
+    for path in _tracked_product_files():
+        text = path.read_text(encoding="utf-8")
+        if pattern.search(text):
+            hits.append(str(path))
+    assert hits == []

@@ -19,7 +19,6 @@ except ImportError as exc:  # pragma: no cover - startup guard
 
 from .commands import CommandError, P2dAction, PlatformResponse, parse_platform_payload
 from .config import AgentConfig, load_config
-from .http_api import AgentHttpServer
 from .local_wb import WirenBoardSnapshot
 from .protocol import (
     MessageIds,
@@ -43,7 +42,6 @@ class RuntimeState:
     last_state_ts: float = 0.0
     last_error: str | None = None
     last_error_ts: float = 0.0
-    webui_enabled: bool = True
     ack_enabled: int = 1
     inventory_dirty: bool = True
     state_dirty: bool = False
@@ -70,12 +68,9 @@ class UmecAgentService:
         self.stop_event = threading.Event()
         self.local_client = mqtt.Client(client_id=f"umec-local-{config.platform.device_id}")
         self.platform_client = mqtt.Client(client_id=config.platform.device_id)
-        self.http_server = AgentHttpServer(config.http_host, config.http_port, self.status)
-        self.http_thread = threading.Thread(target=self.http_server.serve_forever, daemon=True)
         self._configure_clients()
 
     def run(self) -> None:
-        self.http_thread.start()
         self._connect_clients()
         self.local_client.loop_start()
         self.platform_client.loop_start()
@@ -87,50 +82,11 @@ class UmecAgentService:
         finally:
             self.local_client.loop_stop()
             self.platform_client.loop_stop()
-            self.http_server.shutdown()
             self.local_client.disconnect()
             self.platform_client.disconnect()
 
     def stop(self) -> None:
         self.stop_event.set()
-
-    def status(self) -> dict[str, Any]:
-        with self.lock:
-            devices = [
-                {
-                    "id": device.id,
-                    "title": device.display_name(),
-                    "virtual": device.virtual,
-                    "controls": len(device.controls),
-                }
-                for device in self.snapshot.module_devices()
-            ]
-            return {
-                "mqtt_connected": self.state.platform_connected,
-                "cloud_connected": self.state.platform_connected,
-                "local_mqtt_connected": self.state.local_connected,
-                "ble_advertising": False,
-                "webui_enabled": self.state.webui_enabled,
-                "protocol": "mqtt-connector-v3",
-                "tenant": self.config.platform.tenant,
-                "device_id": self.config.platform.device_id,
-                "d2p_topic": self.config.d2p_topic,
-                "p2d_topic": self.config.p2d_topic,
-                "last_inventory_ts": int(self.state.last_inventory_ts or 0),
-                "last_state_ts": int(self.state.last_state_ts or 0),
-                "last_error": self.state.last_error,
-                "last_error_ts": int(self.state.last_error_ts or 0),
-                "ack_enabled": self.state.ack_enabled,
-                "pending_requests": len(self.state.pending_requests),
-                "pending_request_ids": list(self.state.pending_requests),
-                "inventory_dirty": self.state.inventory_dirty or self.snapshot.inventory_dirty,
-                "state_dirty": self.state.state_dirty,
-                "last_platform_response": self.state.last_platform_response,
-                "last_platform_response_ts": int(self.state.last_platform_response_ts or 0),
-                "last_command_ts": int(self.state.last_command_ts or 0),
-                "devices": devices,
-                "included_map": {item["id"]: True for item in devices},
-            }
 
     def _configure_clients(self) -> None:
         self.local_client.on_connect = self._on_local_connect

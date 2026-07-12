@@ -35,8 +35,6 @@ class PlatformMqttConfig:
 class AgentConfig:
     local_mqtt: LocalMqttConfig
     platform: PlatformMqttConfig
-    http_host: str = "127.0.0.1"
-    http_port: int = 8088
     inventory_interval_sec: int = 300
     state_interval_sec: int = 30
     stale_after_sec: int = 120
@@ -96,8 +94,6 @@ def redacted_config(config: AgentConfig) -> dict[str, Any]:
             "ca_file": config.platform.ca_file,
             "insecure_tls": config.platform.insecure_tls,
         },
-        "http_host": config.http_host,
-        "http_port": config.http_port,
         "inventory_interval_sec": config.inventory_interval_sec,
         "state_interval_sec": config.state_interval_sec,
         "include_virtual_devices": config.include_virtual_devices,
@@ -160,8 +156,6 @@ def load_config(
     return AgentConfig(
         local_mqtt=local_mqtt,
         platform=platform,
-        http_host=str(raw.get("http_host") or "127.0.0.1"),
-        http_port=int(raw.get("http_port", 8088)),
         inventory_interval_sec=int(raw.get("inventory_interval_sec", 300)),
         state_interval_sec=int(raw.get("state_interval_sec", 30)),
         stale_after_sec=int(raw.get("stale_after_sec", 120)),
