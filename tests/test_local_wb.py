@@ -13,7 +13,7 @@ def test_payload_coercion():
 
 
 def test_snapshot_collects_physical_device_controls():
-    snapshot = WirenBoardSnapshot(ignored_devices=("umec_agent",), include_virtual_devices=False)
+    snapshot = WirenBoardSnapshot(ignored_devices=("ignored_virtual_device",), include_virtual_devices=False)
     snapshot.update_topic("/devices/wb-msw-v4_137/meta/name", "WB-MSWv4 #137", ts=100)
     snapshot.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/type", "temperature", ts=100)
     snapshot.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/readonly", "true", ts=100)
@@ -29,10 +29,10 @@ def test_snapshot_collects_physical_device_controls():
 
 
 def test_service_devices_are_included_when_virtual_devices_are_disabled():
-    snapshot = WirenBoardSnapshot(ignored_devices=("umec_agent",), include_virtual_devices=False)
+    snapshot = WirenBoardSnapshot(ignored_devices=("ignored_virtual_device",), include_virtual_devices=False)
     snapshot.update_topic("/devices/system/meta/driver", "virtual")
     snapshot.update_topic("/devices/system/controls/Uptime/meta/readonly", "true")
     snapshot.update_topic("/devices/system/controls/Uptime", "10")
-    snapshot.update_topic("/devices/umec_agent/controls/Status", "ok")
+    snapshot.update_topic("/devices/ignored_virtual_device/controls/Status", "ok")
 
     assert [device.id for device in snapshot.module_devices()] == ["system"]
