@@ -21,7 +21,7 @@ def test_config_validation_defaults_service_devices_and_redacts_secrets(tmp_path
         encoding="utf-8",
     )
     secret.write_text(
-        json.dumps({"platform": {"username": "user", "password": "secret-token"}}),
+        json.dumps({"platform": {"username": "user", "password": "secret-token"}, "web": {"token": "web-secret"}}),
         encoding="utf-8",
     )
 
@@ -35,6 +35,7 @@ def test_config_validation_defaults_service_devices_and_redacts_secrets(tmp_path
     assert redacted["platform"]["password_configured"] is True
     assert redacted["web"]["host"] == "0.0.0.0"
     assert redacted["web"]["port"] == 8088
+    assert redacted["web"]["token_configured"] is True
     assert "secret-token" not in json.dumps(redacted)
     assert "***" not in json.dumps(redacted)
 
@@ -42,7 +43,7 @@ def test_config_validation_defaults_service_devices_and_redacts_secrets(tmp_path
 def test_config_rejects_out_of_bounds_and_truthy_string_coercion(tmp_path):
     public = tmp_path / "config.json"
     secret = tmp_path / "secret.json"
-    secret.write_text("{}", encoding="utf-8")
+    secret.write_text(json.dumps({"web": {"token": "web-secret"}}), encoding="utf-8")
 
     base = {
         "platform": {
@@ -61,8 +62,13 @@ def test_config_rejects_out_of_bounds_and_truthy_string_coercion(tmp_path):
         ({**base, "max_payload_bytes": 1048577}, "max_payload_bytes"),
         ({**base, "web": {"enabled": "yes"}}, "web.enabled"),
         ({**base, "web": {"port": 0}}, "web.port"),
+        ({**base, "web": {"enabled": True}}, "web.token"),
     ]:
         public.write_text(json.dumps(patch), encoding="utf-8")
+        if message == "web.token":
+            secret.write_text("{}", encoding="utf-8")
+        else:
+            secret.write_text(json.dumps({"web": {"token": "web-secret"}}), encoding="utf-8")
         with pytest.raises(ValueError, match=message):
             load_config(public, secret)
 

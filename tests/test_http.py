@@ -1,6 +1,7 @@
 import json
 import socket
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -175,3 +176,36 @@ def test_http_content_type_body_size_and_thread_cleanup(tmp_path):
         server.stop()
 
     assert not any(thread.name == "umec-http" and thread.is_alive() for thread in threading.enumerate())
+
+
+def test_http_malformed_utf8_and_partial_body_stop_is_bounded(tmp_path):
+    server = start_server(tmp_path)
+    try:
+        host, port = server.server_address
+        req = urllib.request.Request(f"http://{host}:{port}/api/v3/config", method="PUT", data=b"\xff")
+        req.add_header("Authorization", "Bearer web-secret")
+        req.add_header("Content-Type", "application/json")
+        try:
+            urllib.request.urlopen(req, timeout=3)
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400
+            payload = json.loads(exc.read().decode("utf-8"))
+            assert payload["error"]["code"] == "invalid_utf8"
+
+        sock = socket.create_connection((host, port), timeout=1)
+        sock.sendall(
+            b"PUT /api/v3/config HTTP/1.1\r\n"
+            b"Host: localhost\r\n"
+            b"Authorization: Bearer web-secret\r\n"
+            b"Content-Type: application/json\r\n"
+            b"Content-Length: 100\r\n\r\n"
+            b"{"
+        )
+        start = time.time()
+        server.stop(timeout=1.0)
+        elapsed = time.time() - start
+        sock.close()
+        assert elapsed < 1.5
+        server.stop(timeout=1.0)
+    finally:
+        server.stop()

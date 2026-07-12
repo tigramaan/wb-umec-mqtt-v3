@@ -123,7 +123,8 @@ const state = {
   lang: sessionStorage.getItem("umec.lang") || "en",
   token: sessionStorage.getItem("umec.webToken") || "",
   timer: null,
-  config: null
+  config: null,
+  loadController: null
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -146,15 +147,18 @@ function applyLanguage() {
 }
 
 async function api(path, options = {}) {
+  const controller = options.controller || new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), options.timeoutMs || 4000);
   const response = await fetch(path, {
     ...options,
+    signal: controller.signal,
     headers: {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
       ...authHeaders(),
       ...(options.headers || {})
     },
     cache: "no-store"
-  });
+  }).finally(() => window.clearTimeout(timeout));
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     throw new Error(data.error?.code || response.statusText);
@@ -231,14 +235,23 @@ function setForm(config) {
 }
 
 async function loadAll() {
-  if (!state.token) return;
+  if (!state.token || document.hidden || state.loadController) return;
+  const controller = new AbortController();
+  state.loadController = controller;
   try {
-    const [status, config] = await Promise.all([api("/api/v3/status"), api("/api/v3/config")]);
+    const [status, config] = await Promise.all([
+      api("/api/v3/status", { controller }),
+      api("/api/v3/config", { controller })
+    ]);
     renderStatus(status);
     setForm(config);
     $("#saveState").textContent = "";
   } catch (error) {
-    $("#saveState").textContent = error.message === "unauthorized" ? t("authFailed") : t("loadFailed");
+    if (error.name !== "AbortError") {
+      $("#saveState").textContent = error.message === "unauthorized" ? t("authFailed") : t("loadFailed");
+    }
+  } finally {
+    if (state.loadController === controller) state.loadController = null;
   }
 }
 
@@ -289,8 +302,14 @@ function collectConfig() {
 
 async function save(event) {
   event.preventDefault();
+  const replacementToken = $("#configForm").elements["credentials.web.token"].value;
   try {
     const result = await api("/api/v3/config", { method: "PUT", body: JSON.stringify(collectConfig()) });
+    if (replacementToken) {
+      state.token = replacementToken;
+      sessionStorage.setItem("umec.webToken", state.token);
+      $("#token").value = state.token;
+    }
     setForm(result.config);
     $("#configForm").reset();
     setForm(result.config);
@@ -310,6 +329,10 @@ function startPolling() {
 function stopPolling() {
   if (state.timer) window.clearInterval(state.timer);
   state.timer = null;
+  if (state.loadController) {
+    state.loadController.abort();
+    state.loadController = null;
+  }
 }
 
 function escapeHtml(value) {

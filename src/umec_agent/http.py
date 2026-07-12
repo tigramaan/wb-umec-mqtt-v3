@@ -3,6 +3,7 @@ from __future__ import annotations
 import hmac
 import json
 import mimetypes
+import socket
 import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +17,9 @@ from .config_store import apply_config_update
 
 DEFAULT_WEB_ROOT = Path("/usr/share/umec-agent/web")
 MAX_BODY_BYTES = 16384
+MAX_REQUEST_THREADS = 8
+REQUEST_BACKLOG = 16
+CONNECTION_TIMEOUT_SEC = 2.0
 
 
 class UmecHttpServer:
@@ -47,24 +51,28 @@ class UmecHttpServer:
         return str(host), int(port)
 
     def start(self) -> None:
-        if not self.config.web.enabled:
-            return
-        handler = self._handler_class()
-        self._httpd = ThreadingHTTPServer((self.config.web.host, self.config.web.port), handler)
-        self._httpd.timeout = 0.5
-        self._thread = threading.Thread(target=self._httpd.serve_forever, name="umec-http", daemon=True)
-        self._thread.start()
+        with self._lock:
+            if self._httpd is not None:
+                return
+            if not self.config.web.enabled:
+                return
+            handler = self._handler_class()
+            self._httpd = BoundedThreadingHTTPServer((self.config.web.host, self.config.web.port), handler)
+            self._httpd.timeout = 0.5
+            self._thread = threading.Thread(target=self._httpd.serve_forever, name="umec-http", daemon=True)
+            self._thread.start()
 
     def stop(self, timeout: float = 3.0) -> None:
-        httpd = self._httpd
-        thread = self._thread
+        with self._lock:
+            httpd = self._httpd
+            thread = self._thread
+            self._httpd = None
+            self._thread = None
         if httpd is not None:
             httpd.shutdown()
             httpd.server_close()
         if thread is not None:
             thread.join(timeout)
-        self._httpd = None
-        self._thread = None
 
     def _handler_class(self) -> type[BaseHTTPRequestHandler]:
         outer = self
@@ -72,6 +80,10 @@ class UmecHttpServer:
         class Handler(BaseHTTPRequestHandler):
             server_version = "umec-agent-http/3"
             sys_version = ""
+
+            def setup(self) -> None:
+                super().setup()
+                self.connection.settimeout(CONNECTION_TIMEOUT_SEC)
 
             def log_message(self, _format: str, *_args: Any) -> None:
                 return
@@ -127,8 +139,16 @@ class UmecHttpServer:
                     )
                 except json.JSONDecodeError:
                     self._send_error(HTTPStatus.BAD_REQUEST, "invalid_json", "Invalid JSON")
+                except UnicodeDecodeError:
+                    self._send_error(HTTPStatus.BAD_REQUEST, "invalid_utf8", "Request body must be UTF-8")
+                except TimeoutError:
+                    self._send_error(HTTPStatus.REQUEST_TIMEOUT, "request_timeout", "Request timed out")
+                except socket.timeout:
+                    self._send_error(HTTPStatus.REQUEST_TIMEOUT, "request_timeout", "Request timed out")
                 except ValueError as exc:
                     self._send_error(HTTPStatus.BAD_REQUEST, "invalid_request", _safe_message(str(exc)))
+                except Exception:
+                    self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, "internal_error", "Internal server error")
 
             def do_POST(self) -> None:  # noqa: N802
                 self._send_error(HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed", "Method not allowed")
@@ -146,7 +166,10 @@ class UmecHttpServer:
                     raise ValueError("Content-Length must be an integer") from exc
                 if length < 0 or length > MAX_BODY_BYTES:
                     raise ValueError("request body exceeds limit")
-                return self.rfile.read(length)
+                body = self.rfile.read(length)
+                if len(body) != length:
+                    raise TimeoutError("request body was not completed")
+                return body
 
             def _require_auth(self) -> bool:
                 with outer._lock:
@@ -191,13 +214,16 @@ class UmecHttpServer:
 
             def _send_json(self, status: HTTPStatus, payload: dict[str, Any], *, no_store: bool = False) -> None:
                 data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-                self.send_response(status)
-                self._send_common_headers(content_type="application/json; charset=utf-8")
-                if no_store:
-                    self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
+                try:
+                    self.send_response(status)
+                    self._send_common_headers(content_type="application/json; charset=utf-8")
+                    if no_store:
+                        self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                except (BrokenPipeError, ConnectionError, OSError):
+                    return
 
             def _send_error(self, status: HTTPStatus, code: str, message: str) -> None:
                 self._send_json(status, {"error": {"code": code, "message": message}}, no_store=True)
@@ -210,6 +236,48 @@ class UmecHttpServer:
                 self.send_header("Referrer-Policy", "no-referrer")
 
         return Handler
+
+
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    block_on_close = False
+    request_queue_size = REQUEST_BACKLOG
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._request_slots = threading.BoundedSemaphore(MAX_REQUEST_THREADS)
+
+    def process_request(self, request: socket.socket, client_address: Any) -> None:
+        if not self._request_slots.acquire(blocking=False):
+            _send_overload(request)
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._request_slots.release()
+            raise
+
+    def process_request_thread(self, request: socket.socket, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._request_slots.release()
+
+
+def _send_overload(request: socket.socket) -> None:
+    body = b'{"error":{"code":"overloaded","message":"Server overloaded"}}'
+    try:
+        request.settimeout(CONNECTION_TIMEOUT_SEC)
+        request.sendall(
+            b"HTTP/1.1 503 Service Unavailable\r\n"
+            b"Content-Type: application/json; charset=utf-8\r\n"
+            b"Cache-Control: no-store\r\n"
+            b"Connection: close\r\n"
+            b"Content-Length: " + str(len(body)).encode("ascii") + b"\r\n\r\n" + body
+        )
+    except OSError:
+        pass
 
 
 def _path(raw_path: str) -> str:

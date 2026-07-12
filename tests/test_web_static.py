@@ -1,4 +1,6 @@
 import re
+import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -27,7 +29,9 @@ def test_static_ui_has_complete_language_catalog_and_no_external_assets():
     assert "https://" not in html + js
     assert "/api/v1" not in html + js
     assert "/v1" not in html + js
-    assert "setInterval(loadAll, 5000)" in js
+    assert "AbortController" in js
+    assert "state.loadController" in js
+    assert "setInterval(loadAll" in js
     assert "visibilitychange" in js
 
 
@@ -49,7 +53,9 @@ def test_static_ui_visual_smoke_desktop_and_mobile(tmp_path):
     try:
         host, port = server.server_address
         with playwright.sync_playwright() as p:
-            browser = p.chromium.launch()
+            executable = os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE") or shutil.which("chromium")
+            launch_args = {"executable_path": executable} if executable else {}
+            browser = p.chromium.launch(**launch_args)
             page = browser.new_page(viewport={"width": 1366, "height": 900})
             page.goto(f"http://{host}:{port}/")
             page.screenshot(path=str(VISUAL_DESKTOP), full_page=True)

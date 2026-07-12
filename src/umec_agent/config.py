@@ -9,6 +9,7 @@ from typing import Any
 
 DEFAULT_CONFIG_PATH = Path("/etc/umec/umec-agent.json")
 DEFAULT_SECRET_PATH = Path("/etc/umec/umec-agent.secret.json")
+MAX_SECRET_LENGTH = 4096
 
 
 @dataclass(frozen=True)
@@ -190,6 +191,8 @@ def load_config_from_raw(public: dict[str, Any], secret: dict[str, Any] | None =
         port=_port(web_raw.get("port", 8088), "web.port"),
         token=_optional_secret_string(web_raw.get("token"), "web.token"),
     )
+    if web.enabled and not web.token:
+        raise ValueError("web.token is required when web.enabled is true")
 
     ignored = raw.get("ignored_devices")
     if ignored is None:
@@ -304,14 +307,14 @@ def _positive_int(value: Any, field: str, upper: int) -> int:
 def _optional_string(value: Any, field: str) -> str | None:
     if value is None:
         return None
-    if not isinstance(value, str):
-        raise ValueError(f"{field} must be a string")
+    if not isinstance(value, str) or len(value) > MAX_SECRET_LENGTH:
+        raise ValueError(f"{field} must be a bounded string")
     return value
 
 
 def _optional_secret_string(value: Any, field: str) -> str | None:
     value = _optional_string(value, field)
-    if value == "":
+    if value is not None and (value == "" or value.strip() == ""):
         raise ValueError(f"{field} must not be empty")
     return value
 

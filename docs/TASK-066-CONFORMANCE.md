@@ -19,19 +19,36 @@ OpenRemote, PostgreSQL, SSH, USB, or service restarts.
 - API responses expose credential booleans only. MQTT passwords, WebUI tokens,
   Authorization headers, and secret file contents are not returned or rendered.
 - Config updates reject unknown fields, enforce bounded JSON request bodies and
-  content type, validate by constructing an `AgentConfig`, and atomically write
-  public config as `0644` and secrets as `0600`.
+  content type, and validate the complete merged public+secret result by
+  constructing an `AgentConfig` before any write.
+- Public config and secret config are written through one two-path transaction:
+  both target-directory temp files use unpredictable private names, correct
+  modes, flush+`fsync`, then replace. If either replace raises while the process
+  is still running, both files are rolled back to prior bytes/modes and prior
+  absence is restored. This is deterministic runtime rollback for two POSIX
+  paths, not crash atomicity across both files.
 - Empty credential fields preserve existing secrets. Explicit removal uses
   `remove_*` booleans.
+- If the WebUI is enabled, a non-empty bounded bearer token is mandatory.
+  Removing it is rejected unless the same validated config disables the WebUI or
+  supplies a replacement.
 - Saving does not call `systemctl`, restart the service, execute shell commands,
   or mutate a live PLC. The response returns deterministic `restartRequired`.
+- Saving a replacement WebUI token rotates HTTP authentication immediately. MQTT
+  clients, subscriptions, D2P/P2D topics, command parser identity, and intervals
+  continue using the active config loaded at process start until restart.
 - The default WebUI bind is explicit: enabled on `0.0.0.0:8088` because this
   controller package is required to include a LAN WebUI. API authentication is
   mandatory, and the package does not open firewall rules.
 - English and Russian labels are selected client-side; transport/status keys
   remain stable and are not localized in MQTT mapping.
-- Status polling uses one bounded interval, stops while the document is hidden,
-  and resumes when visible.
+- The HTTP listener uses 8 daemon request workers, backlog 16, and a 2 second
+  per-connection/read timeout. `start()`/`stop()` are idempotent and `stop()` is
+  bounded by its timeout even with partial-body clients.
+- Status polling uses one bounded interval, one in-flight load with
+  `AbortController` timeout, stops while the document is hidden, and resumes
+  when visible. A saved replacement token updates the page session token only
+  after a successful response.
 
 ## Inventory
 
@@ -48,8 +65,13 @@ OpenRemote, PostgreSQL, SSH, USB, or service restarts.
 
 - `state.params` never contains `ack`.
 - `mode:1` resets the cursor and sends the current snapshot.
-- `mode:0` sends changed sensor/parameter values, online heartbeats, active
-  error starts, and explicit error clears.
+- `mode:0` sends changed sensor/parameter values, root/module online
+  transitions, active error starts, and explicit error clears. Unchanged root
+  online may be omitted while root `device.id` remains present; unchanged
+  modules with no changed sensor/parameter/error/online fields are omitted
+  entirely.
+- The state cursor advances only after D2P publish admission succeeds; failed
+  publish retries still contain the uncommitted changes.
 - Retained WB values do not become fresh telemetry until a non-retained echo is
   observed.
 - Error codes are stable transport codes, currently `device_failure` and

@@ -9,7 +9,8 @@ import stat
 import sys
 from pathlib import Path
 
-from .config import write_json_atomic
+from .config import load_config_from_raw
+from .config_store import write_config_pair
 
 
 CONFIG_PATH = Path("/etc/umec/umec-agent.json")
@@ -41,7 +42,6 @@ def main(argv: list[str] | None = None) -> None:
     password = _resolve_password(args)
     web_token, generated_web_token = _resolve_web_token(args)
 
-    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     config = {
         "local_mqtt": {
             "host": args.local_host,
@@ -81,12 +81,34 @@ def main(argv: list[str] | None = None) -> None:
             "token": web_token,
         },
     }
-    write_json_atomic(CONFIG_PATH, config, 0o644)
-    write_json_atomic(SECRET_PATH, secret, 0o600)
+    validated = load_config_from_raw(config, secret)
+    write_config_pair(
+        CONFIG_PATH,
+        {
+            "local_mqtt": config["local_mqtt"],
+            "platform": config["platform"],
+            "web": config["web"],
+            "inventory_interval_sec": validated.inventory_interval_sec,
+            "state_interval_sec": validated.state_interval_sec,
+            "include_virtual_devices": validated.include_virtual_devices,
+            "ignored_devices": list(validated.ignored_devices),
+            "service_devices": list(validated.service_devices),
+            "max_modules": validated.max_modules,
+            "max_controls_per_module": validated.max_controls_per_module,
+            "max_pending_requests": validated.max_pending_requests,
+            "max_payload_bytes": validated.max_payload_bytes,
+            "max_p2d_entries": validated.max_p2d_entries,
+        },
+        0o644,
+        SECRET_PATH,
+        secret,
+        0o600,
+    )
     print(f"Wrote {CONFIG_PATH}")
     print(f"Wrote {SECRET_PATH}")
     if generated_web_token:
-        print(f"Generated WebUI bearer token: {web_token}")
+        print(f"Generated WebUI bearer token stored in {SECRET_PATH}")
+        print(f"Retrieve it with: sudo jq -r '.web.token' {SECRET_PATH}")
     print("Run: systemctl restart umec-agent")
 
 

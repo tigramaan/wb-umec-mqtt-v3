@@ -32,13 +32,20 @@ class MessageIds:
 @dataclass
 class StateTracker:
     sent_values: dict[tuple[str, str, str], Any] = field(default_factory=dict)
-    sent_online: dict[str, int] = field(default_factory=dict)
+    sent_online: dict[tuple[str, str], int] = field(default_factory=dict)
     active_errors: set[tuple[str, str]] = field(default_factory=set)
 
     def reset(self) -> None:
         self.sent_values.clear()
         self.sent_online.clear()
         self.active_errors.clear()
+
+    def clone(self) -> "StateTracker":
+        return StateTracker(
+            sent_values=dict(self.sent_values),
+            sent_online=dict(self.sent_online),
+            active_errors=set(self.active_errors),
+        )
 
 
 def build_inventory(
@@ -84,7 +91,11 @@ def build_state(
     ts = int(now or time.time())
     if root_online not in (0, 1):
         raise ProtocolError("root_online must be 0 or 1")
-    device_state = {"id": config.platform.device_id, "online": root_online}
+    device_state: dict[str, Any] = {"id": config.platform.device_id}
+    if tracker is not None and mode == 1:
+        tracker.sent_online[("root", config.platform.device_id)] = root_online
+    if mode == 1 or tracker is None or _online_changed(tracker, "root", config.platform.device_id, root_online):
+        device_state["online"] = root_online
     modules = []
     for device in snapshot.module_devices():
         entry = _module_state(device, mode=mode, tracker=tracker, root_online=root_online)
@@ -208,9 +219,11 @@ def _module_state(
 ) -> dict[str, Any]:
     module_id = device.id
     module_online = device.online if root_online else 0
-    entry: dict[str, Any] = {"id": module_id, "online": module_online}
-    if tracker:
-        tracker.sent_online[module_id] = module_online
+    entry: dict[str, Any] = {"id": module_id}
+    if tracker is not None and mode == 1:
+        tracker.sent_online[("module", module_id)] = module_online
+    if mode == 1 or tracker is None or _online_changed(tracker, "module", module_id, module_online):
+        entry["online"] = module_online
     sensors = []
     parameters = []
     errors = _device_errors(device, mode=mode, tracker=tracker)
@@ -333,3 +346,11 @@ def _error_delta(
 
 def _has_delta_content(entry: dict[str, Any]) -> bool:
     return any(key in entry for key in ("online", "sensors", "parameters", "errors"))
+
+
+def _online_changed(tracker: StateTracker, scope: str, entity_id: str, online: int) -> bool:
+    key = (scope, entity_id)
+    if tracker.sent_online.get(key) != online:
+        tracker.sent_online[key] = online
+        return True
+    return False

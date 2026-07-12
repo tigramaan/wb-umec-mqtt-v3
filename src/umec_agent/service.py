@@ -84,7 +84,6 @@ class UmecAgentService:
             config_path=config_path,
             secret_path=secret_path,
             status_provider=self.runtime_status,
-            config_updated=self._set_config_reference,
             web_root=web_root,
         )
 
@@ -286,16 +285,18 @@ class UmecAgentService:
     def _publish_state(self, mode: int) -> None:
         with self.lock:
             message_id = self.ids.next() if self.state.ack_enabled else None
+            candidate_tracker = self.tracker.clone()
             message = build_state(
                 self.config,
                 self.snapshot,
                 message_id=message_id,
                 mode=mode,
-                tracker=self.tracker,
+                tracker=candidate_tracker,
                 root_online=1 if self.state.local_connected else 0,
             )
         self._publish_d2p(message, kind="state")
         with self.lock:
+            self.tracker = candidate_tracker
             self.state.last_state_ts = time.time()
             self.state.state_dirty = False
 
@@ -355,10 +356,6 @@ class UmecAgentService:
             if secret:
                 redacted = redacted.replace(secret, "***")
         return redacted
-
-    def _set_config_reference(self, config: AgentConfig) -> None:
-        with self.lock:
-            self.config = config
 
 
 def main() -> None:

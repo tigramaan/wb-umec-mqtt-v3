@@ -89,8 +89,8 @@ def test_snapshot_delta_unchanged_omission_error_clear_and_module_recovery():
     assert modules["wb-gpio"]["parameters"] == [{"code": "k1", "str": "0"}]
 
     delta = build_state(config(), snap, message_id=12, mode=0, tracker=tracker, now=210)
-    assert all("sensors" not in module and "parameters" not in module for module in delta["params"]["modules"])
-    assert all(module["online"] == 1 for module in delta["params"]["modules"])
+    assert delta["params"]["device"] == {"id": "wb-aw4otjo3-v3"}
+    assert delta["params"]["modules"] == []
 
     snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "25.0", ts=211)
     changed = build_state(config(), snap, message_id=13, mode=0, tracker=tracker, now=212)
@@ -144,6 +144,27 @@ def test_root_online_is_explicit_and_suppresses_child_online():
     message = build_state(config(), snap, message_id=1, mode=1, tracker=StateTracker(), root_online=0)
     assert message["params"]["device"] == {"id": "wb-aw4otjo3-v3", "online": 0}
     assert all(module["online"] == 0 for module in message["params"]["modules"])
+
+
+def test_delta_online_transitions_are_scoped_and_unchanged_modules_omitted():
+    snap = snapshot()
+    tracker = StateTracker()
+    build_state(config(), snap, message_id=1, mode=1, tracker=tracker, root_online=1)
+
+    unchanged = build_state(config(), snap, message_id=2, mode=0, tracker=tracker, root_online=1)
+    assert unchanged["params"]["device"] == {"id": "wb-aw4otjo3-v3"}
+    assert unchanged["params"]["modules"] == []
+
+    root_down = build_state(config(), snap, message_id=3, mode=0, tracker=tracker, root_online=0)
+    assert root_down["params"]["device"] == {"id": "wb-aw4otjo3-v3", "online": 0}
+    assert {module["id"]: module["online"] for module in root_down["params"]["modules"]} == {
+        "wb-gpio": 0,
+        "wb-msw-v4_137": 0,
+    }
+
+    root_still_down = build_state(config(), snap, message_id=4, mode=0, tracker=tracker, root_online=0)
+    assert root_still_down["params"]["device"] == {"id": "wb-aw4otjo3-v3"}
+    assert root_still_down["params"]["modules"] == []
 
 
 def test_value_guards_for_finite_flag_and_base64():

@@ -53,6 +53,41 @@ def test_setup_reads_password_stdin_and_writes_expected_modes(tmp_path, monkeypa
     assert oct(secret_path.stat().st_mode & 0o777) == "0o600"
 
 
+def test_setup_generated_web_token_is_not_printed(tmp_path, monkeypatch, capsys):
+    _config_path, secret_path = _paths(tmp_path, monkeypatch)
+    monkeypatch.setattr(setup.secrets, "token_urlsafe", lambda _size: "generated-secret-token")
+
+    setup.main([*_base_args(), "--generate-web-token"])
+
+    output = capsys.readouterr().out
+    assert "generated-secret-token" not in output
+    assert str(secret_path) in output
+    secret = json.loads(secret_path.read_text(encoding="utf-8"))
+    assert secret["web"]["token"] == "generated-secret-token"
+
+
+def test_setup_validates_before_writing_any_file(tmp_path, monkeypatch):
+    config_path, secret_path = _paths(tmp_path, monkeypatch)
+
+    with pytest.raises(ValueError, match="platform.port"):
+        setup.main([*_base_args(), "--port", "70000"])
+
+    assert not config_path.exists()
+    assert not secret_path.exists()
+
+
+def test_setup_rejects_enabled_web_without_token_and_writes_nothing(tmp_path, monkeypatch):
+    config_path, secret_path = _paths(tmp_path, monkeypatch)
+    monkeypatch.setattr(setup.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(setup.getpass, "getpass", lambda _prompt: "   ")
+
+    with pytest.raises(ValueError, match="web.token"):
+        setup.main([*_base_args()])
+
+    assert not config_path.exists()
+    assert not secret_path.exists()
+
+
 def test_setup_reads_permission_checked_password_file(tmp_path, monkeypatch):
     _config_path, secret_path = _paths(tmp_path, monkeypatch)
     password_file = tmp_path / "password"

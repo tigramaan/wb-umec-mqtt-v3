@@ -26,9 +26,11 @@ fallback behavior.
 - Read-only controls are sensors, writable non-pushbutton controls are
   parameters, and pushbutton/action controls are commands.
 - State packets have no `ack`. Mode `1` is a snapshot; mode `0` is a true
-  delta with unchanged values omitted. Root online follows local MQTT
-  connectivity; child modules are not reported online while the root is
-  offline.
+  delta with unchanged values, unchanged root online, and unchanged modules
+  omitted. Root `device.id` remains present in deltas. Root online follows
+  local MQTT connectivity; child modules are not reported online while the root
+  is offline. The state cursor advances only after MQTT publish admission, so a
+  failed publish is retried with the same changes.
 - Retained WB startup values are cached for inventory/context but are not fresh
   telemetry until a non-retained broker echo is observed.
 - Active and cleared errors use stable transport codes such as
@@ -95,6 +97,25 @@ and `/healthz` are public. The agent does not open firewall rules and does not
 restart itself after a WebUI config save. A successful save returns
 `restartRequired` so an operator can restart the existing `umec-agent` service
 during an approved maintenance window.
+
+When the WebUI is enabled, a non-empty bounded bearer token is mandatory.
+Generated setup tokens are written only to the secret file and are not printed
+to provisioning logs. A WebUI config save adopts a replacement bearer token for
+HTTP authentication immediately, but active MQTT clients, subscriptions, topics,
+command identity, and publish intervals keep using the already loaded runtime
+config until the process is restarted and reloads the files.
+
+Config saves validate the complete public+secret result before writing. The
+agent stages both files as private unpredictable temp files in their target
+directories, flushes and `fsync`s them, then replaces both paths. If either
+replace fails while the process is still running, it rolls both paths back to
+their prior bytes and modes, including restoring previously absent files as
+absent. This is a deterministic runtime rollback boundary for two POSIX paths;
+it is not claimed to be crash-atomic across both files.
+
+The HTTP server uses a bounded request pool of 8 daemon request threads, a
+backlog of 16, and a 2 second per-connection/read timeout. `start()` and
+`stop()` are idempotent; `stop()` is bounded by its caller-supplied timeout.
 
 HTTP endpoints:
 

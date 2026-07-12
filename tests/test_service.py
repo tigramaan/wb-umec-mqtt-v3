@@ -1,6 +1,9 @@
 import json
+import socket
 import threading
 import time
+import urllib.error
+import urllib.request
 from types import SimpleNamespace
 
 from umec_agent.commands import MAX_CODE_LENGTH, MAX_TARGET_ID_LENGTH, MAX_TEXT_LENGTH
@@ -17,12 +20,14 @@ class FakeClient:
     def __init__(self, rc=0):
         self.rc = rc
         self.published = []
+        self.subscriptions = []
 
     def publish(self, topic, payload=None, qos=0, retain=False):
         self.published.append((topic, payload, qos, retain))
         return FakePublishInfo(self.rc)
 
     def subscribe(self, topic, qos=0):
+        self.subscriptions.append((topic, qos))
         return (0, 1)
 
     def connect_async(self, *args, **kwargs):
@@ -396,3 +401,101 @@ def test_local_connectivity_marks_root_state_dirty_and_controls_child_online():
     online = json.loads(svc.platform_client.published[-1][1])
     assert online["params"]["device"]["online"] == 1
     assert any(module["online"] == 1 for module in online["params"]["modules"])
+
+
+def test_failed_state_publish_does_not_commit_tracker_and_retry_contains_delta():
+    svc = service()
+    seed_relay(svc)
+    svc._publish_state(mode=1)
+    svc.platform_client = FakeClient(rc=4)
+    svc._on_local_message(None, None, SimpleNamespace(topic="/devices/dev-a/controls/Relay", payload=b"1", retain=False))
+
+    try:
+        svc._publish_state(mode=0)
+    except Exception:
+        pass
+    else:
+        raise AssertionError("publish failure did not raise")
+
+    svc.platform_client = FakeClient()
+    svc._publish_state(mode=0)
+    state = json.loads(svc.platform_client.published[-1][1])
+    module = next(module for module in state["params"]["modules"] if module["id"] == "dev-a")
+    assert module["parameters"] == [{"code": "relay", "str": "1"}]
+
+
+def _http_json(server, path, *, method="GET", token="old-token", body=None):
+    host, port = server.server_address
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(f"http://{host}:{port}{path}", method=method, data=data)
+    req.add_header("Authorization", f"Bearer {token}")
+    if body is not None:
+        req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=3) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read().decode("utf-8"))
+
+
+def test_http_save_rotates_web_token_without_changing_active_mqtt_until_restart(tmp_path):
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    active = config(
+        web=WebUiConfig(enabled=True, host="127.0.0.1", port=port, token="old-token"),
+        inventory_interval_sec=300,
+        state_interval_sec=30,
+    )
+    svc = UmecAgentService(
+        active,
+        config_path=tmp_path / "config.json",
+        secret_path=tmp_path / "secret.json",
+        web_root=__import__("pathlib").Path("packaging/root/usr/share/umec-agent/web").resolve(),
+    )
+    svc.local_client = FakeClient()
+    svc.platform_client = FakeClient()
+    svc.http_server.start()
+    try:
+        status, payload = _http_json(
+            svc.http_server,
+            "/api/v3/config",
+            method="PUT",
+            token="old-token",
+            body={
+                "config": {
+                    "platform": {
+                        "host": "new.iot.umec.space",
+                        "tenant": "tenant-b",
+                        "device_id": "wb-new",
+                    },
+                    "inventory_interval_sec": 60,
+                    "state_interval_sec": 10,
+                },
+                "credentials": {"web": {"token": "new-token"}},
+            },
+        )
+        assert status == 200
+        assert payload["restartRequired"] is True
+        assert payload["config"]["platform"]["tenant"] == "tenant-b"
+
+        assert _http_json(svc.http_server, "/api/v3/config", token="old-token")[0] == 401
+        assert _http_json(svc.http_server, "/api/v3/config", token="new-token")[0] == 200
+
+        assert svc.config.platform.tenant == "tenant-a"
+        assert svc.config.platform.device_id == "wb-aw4otjo3-v3"
+        assert svc.config.inventory_interval_sec == 300
+        svc._on_platform_connect(svc.platform_client, None, {}, 0)
+        assert svc.platform_client.subscriptions[0] == ("tenant-a/wb-aw4otjo3-v3/p2d", 1)
+        assert svc.platform_client.published[-1][0] == "tenant-a/wb-aw4otjo3-v3/d2p"
+
+        from umec_agent.config import load_config
+
+        reloaded = load_config(tmp_path / "config.json", tmp_path / "secret.json")
+        assert reloaded.platform.tenant == "tenant-b"
+        assert reloaded.platform.device_id == "wb-new"
+        assert reloaded.inventory_interval_sec == 60
+        assert reloaded.web.token == "new-token"
+    finally:
+        svc.http_server.stop()

@@ -88,3 +88,69 @@ def test_config_update_noop_has_no_restart_or_write(tmp_path):
     )
 
     assert result.restart_required is False
+
+
+def test_config_update_rejects_removing_web_token_while_enabled(tmp_path):
+    public = tmp_path / "config.json"
+    secret = tmp_path / "secret.json"
+    with pytest.raises(ValueError, match="web.token"):
+        apply_config_update(
+            current=config(),
+            payload={"credentials": {"web": {"remove_token": True}}},
+            config_path=public,
+            secret_path=secret,
+        )
+    assert not public.exists()
+    assert not secret.exists()
+
+
+def test_config_pair_transaction_rolls_back_second_replace_with_modes_and_no_leaks(tmp_path):
+    public = tmp_path / "config.json"
+    secret = tmp_path / "secret.json"
+    public.write_text("old-public\n", encoding="utf-8")
+    secret.write_text("old-secret\n", encoding="utf-8")
+    public.chmod(0o640)
+    secret.chmod(0o600)
+    calls = []
+
+    def fail_second(src, dst):
+        calls.append(dst)
+        if len(calls) == 2:
+            raise OSError("injected second replace failure")
+        return __import__("os").replace(src, dst)
+
+    with pytest.raises(OSError, match="injected"):
+        apply_config_update(
+            current=config(),
+            payload={"config": {"platform": {"host": "iot2.umec.space"}}},
+            config_path=public,
+            secret_path=secret,
+            replace_file=fail_second,
+        )
+
+    assert public.read_text(encoding="utf-8") == "old-public\n"
+    assert secret.read_text(encoding="utf-8") == "old-secret\n"
+    assert oct(public.stat().st_mode & 0o777) == "0o640"
+    assert oct(secret.stat().st_mode & 0o777) == "0o600"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["config.json", "secret.json"]
+
+
+def test_config_pair_transaction_first_replace_failure_preserves_absent_files(tmp_path):
+    public = tmp_path / "config.json"
+    secret = tmp_path / "secret.json"
+
+    def fail_first(_src, _dst):
+        raise OSError("injected first replace failure")
+
+    with pytest.raises(OSError, match="injected"):
+        apply_config_update(
+            current=config(),
+            payload={"config": {"platform": {"host": "iot2.umec.space"}}},
+            config_path=public,
+            secret_path=secret,
+            replace_file=fail_first,
+        )
+
+    assert not public.exists()
+    assert not secret.exists()
+    assert list(tmp_path.iterdir()) == []
