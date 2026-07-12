@@ -39,6 +39,8 @@ LOCAL_TOPICS = ("/devices/+/controls/#", "/devices/+/meta/#")
 class RuntimeState:
     local_connected: bool = False
     platform_connected: bool = False
+    local_status: str = "disconnected"
+    platform_status: str = "disconnected"
     last_inventory_ts: float = 0.0
     last_state_ts: float = 0.0
     last_error: str | None = None
@@ -133,12 +135,16 @@ class UmecAgentService:
             self.platform_client.tls_insecure_set(self.config.platform.insecure_tls)
 
     def _connect_clients(self) -> None:
+        with self.lock:
+            self.state.local_status = "connecting"
+            self.state.platform_status = "connecting"
         self.local_client.connect_async(self.config.local_mqtt.host, self.config.local_mqtt.port, keepalive=30)
         self.platform_client.connect_async(self.config.platform.host, self.config.platform.port, keepalive=60)
 
     def _on_local_connect(self, client: mqtt.Client, _userdata: Any, _flags: dict[str, Any], rc: int) -> None:
         with self.lock:
             self.state.local_connected = rc == 0
+            self.state.local_status = "connected" if rc == 0 else "disconnected"
             self.state.state_dirty = True
         if rc != 0:
             self._record_error(f"local MQTT connect failed rc={rc}")
@@ -149,6 +155,7 @@ class UmecAgentService:
     def _on_local_disconnect(self, _client: mqtt.Client, _userdata: Any, rc: int) -> None:
         with self.lock:
             self.state.local_connected = False
+            self.state.local_status = "disconnected"
             self.state.state_dirty = True
         if rc != 0:
             self._record_error(f"local MQTT disconnected rc={rc}")
@@ -169,16 +176,20 @@ class UmecAgentService:
     def _on_platform_connect(self, client: mqtt.Client, _userdata: Any, _flags: dict[str, Any], rc: int) -> None:
         with self.lock:
             self.state.platform_connected = rc == 0
+            self.state.platform_status = "connected" if rc == 0 else "disconnected"
         if rc != 0:
             self._record_error(f"platform MQTT connect failed rc={rc}")
             return
         client.subscribe(self.config.p2d_topic, qos=1)
-        self._publish_inventory()
-        self._publish_state(mode=1)
+        with self.lock:
+            self.state.inventory_dirty = True
+            self.state.state_dirty = True
+        self._publish_due_messages(force_resync=True)
 
     def _on_platform_disconnect(self, _client: mqtt.Client, _userdata: Any, rc: int) -> None:
         with self.lock:
             self.state.platform_connected = False
+            self.state.platform_status = "disconnected"
         if rc != 0:
             self._record_error(f"platform MQTT disconnected rc={rc}")
 
@@ -235,6 +246,10 @@ class UmecAgentService:
 
     def _apply_writes(self, action: P2dAction) -> None:
         with self.lock:
+            local_connected = self.state.local_connected
+        if not local_connected:
+            raise CommandError(-32050, "local MQTT not connected")
+        with self.lock:
             command_map = self.snapshot.command_map()
         publish_plan: list[tuple[str, str]] = []
         for write in action.writes:
@@ -253,21 +268,24 @@ class UmecAgentService:
             info = self.local_client.publish(topic, payload=value, qos=1, retain=False)
             self._check_publish_info(info, "local command")
 
-    def _publish_due_messages(self) -> None:
+    def _publish_due_messages(self, *, force_resync: bool = False) -> None:
         now = time.time()
         with self.lock:
+            if not self.state.platform_connected:
+                return
             inventory_due = (
-                self.state.inventory_dirty
+                force_resync
+                or self.state.inventory_dirty
                 or self.snapshot.inventory_dirty
                 or now - self.state.last_inventory_ts >= self.config.inventory_interval_sec
             )
-            state_due = self.state.state_dirty or now - self.state.last_state_ts >= self.config.state_interval_sec
+            state_due = force_resync or self.state.state_dirty or now - self.state.last_state_ts >= self.config.state_interval_sec
         if inventory_due:
             self._publish_inventory()
         if state_due:
-            self._publish_state(mode=0)
+            self._publish_state(mode=1 if force_resync else 0)
 
-    def _publish_inventory(self) -> None:
+    def _publish_inventory(self) -> bool:
         with self.lock:
             message_id = self.ids.next() if self.state.ack_enabled else None
             message = build_inventory(
@@ -276,13 +294,15 @@ class UmecAgentService:
                 message_id=message_id,
                 ack_enabled=self.state.ack_enabled,
             )
-        self._publish_d2p(message, kind="inventory")
+        if not self._publish_d2p(message, kind="inventory"):
+            return False
         with self.lock:
             self.state.last_inventory_ts = time.time()
             self.state.inventory_dirty = False
             self.snapshot.mark_inventory_clean()
+        return True
 
-    def _publish_state(self, mode: int) -> None:
+    def _publish_state(self, mode: int) -> bool:
         with self.lock:
             message_id = self.ids.next() if self.state.ack_enabled else None
             candidate_tracker = self.tracker.clone()
@@ -294,16 +314,22 @@ class UmecAgentService:
                 tracker=candidate_tracker,
                 root_online=1 if self.state.local_connected else 0,
             )
-        self._publish_d2p(message, kind="state")
+        if not self._publish_d2p(message, kind="state"):
+            return False
         with self.lock:
             self.tracker = candidate_tracker
             self.state.last_state_ts = time.time()
             self.state.state_dirty = False
+        return True
 
-    def _publish_d2p(self, message: dict[str, Any], *, kind: str) -> None:
+    def _publish_d2p(self, message: dict[str, Any], *, kind: str) -> bool:
+        with self.lock:
+            if not self.state.platform_connected:
+                return False
         payload = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
         info = self.platform_client.publish(self.config.d2p_topic, payload=payload, qos=1, retain=False)
-        self._check_publish_info(info, f"d2p {kind}")
+        if not self._check_publish_info(info, f"d2p {kind}", transient_no_conn=True):
+            return False
         request_id = message.get("id")
         if isinstance(request_id, int):
             with self.lock:
@@ -311,17 +337,29 @@ class UmecAgentService:
                 while len(self.state.pending_requests) > self.config.max_pending_requests:
                     dropped_id, _kind = self.state.pending_requests.popitem(last=False)
                     self._record_error(f"dropped pending platform request id={dropped_id}")
+        return True
 
-    def _publish_p2d_ack(self, message: dict[str, Any]) -> None:
+    def _publish_p2d_ack(self, message: dict[str, Any]) -> bool:
+        with self.lock:
+            if not self.state.platform_connected:
+                return False
         payload = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
         info = self.platform_client.publish(self.config.d2p_topic, payload=payload, qos=1, retain=False)
-        self._check_publish_info(info, "p2d ack")
+        return self._check_publish_info(info, "p2d ack", transient_no_conn=True)
 
-    def _check_publish_info(self, info: Any, label: str) -> None:
+    def _check_publish_info(self, info: Any, label: str, *, transient_no_conn: bool = False) -> bool:
         rc = getattr(info, "rc", None)
         success = getattr(mqtt, "MQTT_ERR_SUCCESS", 0)
+        no_conn = getattr(mqtt, "MQTT_ERR_NO_CONN", 4)
+        if transient_no_conn and rc == no_conn:
+            with self.lock:
+                self.state.platform_connected = False
+                self.state.platform_status = "connecting"
+            self._record_error(f"{label} publish deferred: MQTT not connected rc={rc}")
+            return False
         if rc not in (None, success):
             raise CommandError(-32050, f"{label} publish failed rc={rc}")
+        return True
 
     def _record_error(self, message: str) -> None:
         with self.lock:
@@ -334,6 +372,8 @@ class UmecAgentService:
             return {
                 "localMqttConnected": self.state.local_connected,
                 "platformMqttConnected": self.state.platform_connected,
+                "localMqttStatus": self.state.local_status,
+                "platformMqttStatus": self.state.platform_status,
                 "rootOnline": self.state.local_connected,
                 "ackMode": self.state.ack_enabled,
                 "lastInventoryTs": self.state.last_inventory_ts or None,

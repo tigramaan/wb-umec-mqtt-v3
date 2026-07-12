@@ -6,7 +6,7 @@ import urllib.error
 import urllib.request
 from types import SimpleNamespace
 
-from umec_agent.commands import MAX_CODE_LENGTH, MAX_TARGET_ID_LENGTH, MAX_TEXT_LENGTH
+from umec_agent.commands import CommandError, MAX_CODE_LENGTH, MAX_TARGET_ID_LENGTH, MAX_TEXT_LENGTH
 from umec_agent.config import AgentConfig, LocalMqttConfig, PlatformMqttConfig, WebUiConfig
 from umec_agent.service import UmecAgentService
 
@@ -60,6 +60,10 @@ def service(**kwargs):
     svc = UmecAgentService(config(**kwargs))
     svc.local_client = FakeClient()
     svc.platform_client = FakeClient()
+    svc.state.local_connected = True
+    svc.state.local_status = "connected"
+    svc.state.platform_connected = True
+    svc.state.platform_status = "connected"
     return svc
 
 
@@ -345,6 +349,122 @@ def test_pending_d2p_response_correlation_and_bounded_store():
     assert "unmatched platform response" in svc.state.last_error
 
 
+def test_delayed_platform_connect_sends_initial_inventory_and_state_without_interval_wait():
+    svc = service(inventory_interval_sec=300, state_interval_sec=30)
+    svc.state.platform_connected = False
+    svc.state.platform_status = "connecting"
+
+    svc._publish_due_messages()
+    assert svc.platform_client.published == []
+    assert svc.state.last_inventory_ts == 0
+    assert svc.state.last_state_ts == 0
+
+    svc._on_platform_connect(svc.platform_client, None, {}, 0)
+
+    assert [json.loads(item[1])["method"] for item in svc.platform_client.published] == ["inventory", "state"]
+    assert svc.state.last_inventory_ts > 0
+    assert svc.state.last_state_ts > 0
+    assert svc.state.inventory_dirty is False
+    assert svc.state.state_dirty is False
+
+
+def test_no_conn_platform_publish_is_transient_and_does_not_advance_cursors():
+    svc = service()
+    seed_relay(svc)
+    svc.platform_client = FakeClient(rc=4)
+    before_tracker = svc.tracker.clone()
+
+    assert svc._publish_state(mode=1) is False
+
+    assert svc.state.platform_connected is False
+    assert svc.state.platform_status == "connecting"
+    assert "MQTT not connected rc=4" in svc.state.last_error
+    assert svc.state.last_state_ts == 0
+    assert svc.tracker == before_tracker
+
+
+def test_reconnect_prompts_inventory_state_resync_once_per_connect():
+    svc = service(inventory_interval_sec=300, state_interval_sec=30)
+    seed_relay(svc)
+    svc.platform_client.published.clear()
+
+    svc._on_platform_connect(svc.platform_client, None, {}, 0)
+    first = [json.loads(item[1]) for item in svc.platform_client.published]
+    assert [item["method"] for item in first] == ["inventory", "state"]
+    assert first[1]["params"]["mode"] == 1
+
+    svc._publish_due_messages()
+    assert len(svc.platform_client.published) == 2
+
+    svc._on_platform_disconnect(svc.platform_client, None, 1)
+    svc._on_platform_connect(svc.platform_client, None, {}, 0)
+    second = [json.loads(item[1]) for item in svc.platform_client.published[2:]]
+    assert [item["method"] for item in second] == ["inventory", "state"]
+    assert second[1]["params"]["mode"] == 1
+
+
+def test_local_not_ready_and_platform_not_ready_are_reported_separately():
+    svc = service()
+    seed_relay(svc)
+    svc.state.local_connected = False
+    svc.state.local_status = "disconnected"
+    svc._publish_state(mode=1)
+    state = json.loads(svc.platform_client.published[-1][1])
+    assert state["params"]["device"]["online"] == 0
+    assert svc.runtime_status()["localMqttStatus"] == "disconnected"
+    assert svc.runtime_status()["platformMqttStatus"] == "connected"
+
+    svc.platform_client.published.clear()
+    svc.state.local_connected = True
+    svc.state.local_status = "connected"
+    svc.state.platform_connected = False
+    svc.state.platform_status = "connecting"
+    svc.state.state_dirty = True
+    svc._publish_due_messages()
+    assert svc.platform_client.published == []
+    assert svc.state.state_dirty is True
+    assert svc.runtime_status()["localMqttStatus"] == "connected"
+    assert svc.runtime_status()["platformMqttStatus"] == "connecting"
+
+
+def test_non_success_platform_publish_rc_remains_explicit_error():
+    svc = service()
+    svc.platform_client = FakeClient(rc=5)
+
+    try:
+        svc._publish_inventory()
+    except CommandError as exc:
+        assert exc.code == -32050
+        assert "d2p inventory publish failed rc=5" == exc.message
+    else:
+        raise AssertionError("publish failure did not raise")
+
+
+def test_webui_health_and_status_remain_available_while_platform_connecting(tmp_path):
+    svc = UmecAgentService(
+        config(web=WebUiConfig(enabled=True, host="127.0.0.1", port=0, token="web-token")),
+        config_path=tmp_path / "config.json",
+        secret_path=tmp_path / "secret.json",
+        web_root=__import__("pathlib").Path("packaging/root/usr/share/umec-agent/web").resolve(),
+    )
+    svc.local_client = FakeClient()
+    svc.platform_client = FakeClient()
+    svc._connect_clients()
+    svc.http_server.start()
+    try:
+        status, payload = _http_json(svc.http_server, "/healthz", token=None)
+        assert status == 200
+        assert payload["protocol"] == "v3"
+
+        status, payload = _http_json(svc.http_server, "/api/v3/status", token="web-token")
+        assert status == 200
+        assert payload["platformMqttConnected"] is False
+        assert payload["platformMqttStatus"] == "connecting"
+        assert "web-token" not in json.dumps(payload)
+    finally:
+        svc.http_server.stop()
+
+
 def test_service_starts_and_stops_http_thread_with_existing_lifecycle(tmp_path):
     svc = UmecAgentService(
         config(web=WebUiConfig(enabled=True, host="127.0.0.1", port=0, token="web-token")),
@@ -407,7 +527,7 @@ def test_failed_state_publish_does_not_commit_tracker_and_retry_contains_delta()
     svc = service()
     seed_relay(svc)
     svc._publish_state(mode=1)
-    svc.platform_client = FakeClient(rc=4)
+    svc.platform_client = FakeClient(rc=5)
     svc._on_local_message(None, None, SimpleNamespace(topic="/devices/dev-a/controls/Relay", payload=b"1", retain=False))
 
     try:
