@@ -1,20 +1,26 @@
+import math
+
+import pytest
+
 from umec_agent.config import AgentConfig, LocalMqttConfig, PlatformMqttConfig
-from umec_agent.local_wb import WirenBoardSnapshot
-from umec_agent.protocol import build_inventory, build_state
+from umec_agent.local_wb import SnapshotError, WirenBoardSnapshot
+from umec_agent.protocol import ProtocolError, StateTracker, build_inventory, build_state
 
 
-def config() -> AgentConfig:
+def config(**kwargs):
     return AgentConfig(
         local_mqtt=LocalMqttConfig(),
         platform=PlatformMqttConfig(
             host="iot.umec.space",
             tenant="tenant-a",
             device_id="wb-aw4otjo3-v3",
+            tls=False,
         ),
+        **kwargs,
     )
 
 
-def snapshot() -> WirenBoardSnapshot:
+def snapshot():
     snap = WirenBoardSnapshot()
     snap.update_topic("/devices/wb-msw-v4_137/meta/name", "WB-MSWv4 #137", ts=100)
     snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/type", "temperature", ts=100)
@@ -23,31 +29,129 @@ def snapshot() -> WirenBoardSnapshot:
     snap.update_topic("/devices/wb-gpio/controls/K1/meta/type", "switch", ts=100)
     snap.update_topic("/devices/wb-gpio/controls/K1/meta/readonly", "false", ts=100)
     snap.update_topic("/devices/wb-gpio/controls/K1", "0", ts=100)
+    snap.update_topic("/devices/wb-gpio/controls/Reboot/meta/type", "pushbutton", ts=100)
+    snap.update_topic("/devices/wb-gpio/controls/Reboot/meta/readonly", "false", ts=100)
     return snap
 
 
-def test_inventory_contains_hub_and_child_modules():
-    message = build_inventory(config(), snapshot(), message_id=10, now=200)
+def test_inventory_contains_exact_deviceinfo_and_model_contract():
+    message = build_inventory(config(), snapshot(), message_id=10, ack_enabled=1, now=200)
+    params = message["params"]
 
     assert message["jsonrpc"] == "2.0"
     assert message["method"] == "inventory"
-    assert message["params"]["device"]["id"] == "wb-aw4otjo3-v3"
-    modules = message["params"]["modules"]
-    assert {module["id"] for module in modules} == {
-        "wb-aw4otjo3-v3-wb_gpio",
-        "wb-aw4otjo3-v3-wb_msw_v4_137",
-    }
+    assert params["protocol"] == "mqtt-connector-v3"
+    assert params["protocols"] == ["mqtt-connector-v3"]
+    assert params["timestamp"] == 200
+    assert params["ack"] == {"enabled": 1}
+    assert set(params["device"]) == {"id", "modelCode"}
+    assert params["device"]["id"] == "wb-aw4otjo3-v3"
+    assert {module["id"] for module in params["modules"]} == {"wb-gpio", "wb-msw-v4_137"}
+    assert all("name" not in module and "controls" not in module for module in params["modules"])
+    assert all("modelCode" in module for module in params["modules"])
+    for model in params["models"]:
+        assert "modelCode" in model
+        assert "vendorCode" not in model
+        definition = model["definition"]
+        assert set(("sensorsSchema", "parametersSchema", "commandsSchema")).issubset(definition)
+    gpio_model = next(model for model in params["models"] if model["modelCode"] == "wb_gpio")
+    assert "k1" in gpio_model["definition"]["parametersSchema"]
+    assert "reboot" in gpio_model["definition"]["commandsSchema"]
 
 
-def test_state_splits_readonly_sensors_and_writable_parameters():
-    message = build_state(config(), snapshot(), message_id=11, mode=1, now=200)
+def test_module_local_code_collision_guard_and_equal_codes_in_two_modules():
+    snap = WirenBoardSnapshot()
+    snap.update_topic("/devices/dev-a/controls/Relay 1/meta/readonly", "false")
+    snap.update_topic("/devices/dev-b/controls/Relay 1/meta/readonly", "false")
 
-    assert message["method"] == "state"
-    assert message["params"]["device"]["id"] == "wb-aw4otjo3-v3"
-    modules = {module["id"]: module for module in message["params"]["modules"]}
-    msw = modules["wb-aw4otjo3-v3-wb_msw_v4_137"]
-    gpio = modules["wb-aw4otjo3-v3-wb_gpio"]
-    assert msw["sensors"][0]["number"] == 24.2
-    assert msw["sensors"][0]["status"] == "ok"
-    assert gpio["sensors"][0]["number"] == 0
-    assert gpio["parameters"][0]["str"] == "0"
+    modules = build_inventory(config(), snap, message_id=1)["params"]["modules"]
+    assert {module["id"] for module in modules} == {"dev-a", "dev-b"}
+    assert snap.command_map()[("dev-a", "relay_1")] == ("dev-a", "Relay 1", "parameter")
+    assert snap.command_map()[("dev-b", "relay_1")] == ("dev-b", "Relay 1", "parameter")
+
+    snap.update_topic("/devices/dev-a/controls/Relay-1/meta/readonly", "false")
+    with pytest.raises(SnapshotError):
+        snap.module_devices()
+
+
+def test_snapshot_delta_unchanged_omission_error_clear_and_module_recovery():
+    snap = snapshot()
+    tracker = StateTracker()
+    full = build_state(config(), snap, message_id=11, mode=1, tracker=tracker, now=200)
+
+    assert "ack" not in full["params"]
+    modules = {module["id"]: module for module in full["params"]["modules"]}
+    assert modules["wb-msw-v4_137"]["sensors"] == [{"code": "temperature", "number": 24.2}]
+    assert modules["wb-gpio"]["parameters"] == [{"code": "k1", "str": "0"}]
+
+    delta = build_state(config(), snap, message_id=12, mode=0, tracker=tracker, now=210)
+    assert all("sensors" not in module and "parameters" not in module for module in delta["params"]["modules"])
+    assert all(module["online"] == 1 for module in delta["params"]["modules"])
+
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "25.0", ts=211)
+    changed = build_state(config(), snap, message_id=13, mode=0, tracker=tracker, now=212)
+    msw = next(module for module in changed["params"]["modules"] if module["id"] == "wb-msw-v4_137")
+    assert msw["sensors"] == [{"code": "temperature", "number": 25.0}]
+
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/error", "1", ts=213)
+    active = build_state(config(), snap, message_id=14, mode=0, tracker=tracker, now=214)
+    msw = next(module for module in active["params"]["modules"] if module["id"] == "wb-msw-v4_137")
+    assert msw["errors"] == [{"code": "sensor_disconnected", "state": 1}]
+
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/error", "0", ts=215)
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "25.5", ts=216)
+    clear = build_state(config(), snap, message_id=15, mode=0, tracker=tracker, now=217)
+    msw = next(module for module in clear["params"]["modules"] if module["id"] == "wb-msw-v4_137")
+    assert msw["sensors"] == [
+        {"code": "temperature", "number": 25.5, "errors": [{"code": "sensor_disconnected", "state": 0}]}
+    ]
+
+    snap.update_topic("/devices/wb-msw-v4_137/meta/error", "1", ts=218)
+    offline = build_state(config(), snap, message_id=16, mode=0, tracker=tracker, now=219)
+    msw = next(module for module in offline["params"]["modules"] if module["id"] == "wb-msw-v4_137")
+    assert msw["online"] == 0
+    assert {"code": "device_failure", "state": 1} in msw["errors"]
+    snap.update_topic("/devices/wb-msw-v4_137/meta/error", "0", ts=220)
+    recovery = build_state(config(), snap, message_id=17, mode=0, tracker=tracker, now=221)
+    msw = next(module for module in recovery["params"]["modules"] if module["id"] == "wb-msw-v4_137")
+    assert msw["online"] == 1
+    assert {"code": "device_failure", "state": 0} in msw["errors"]
+
+
+def test_retained_value_is_not_fresh_until_non_retained_echo():
+    snap = WirenBoardSnapshot()
+    snap.update_topic("/devices/dev/controls/Temp/meta/type", "temperature")
+    snap.update_topic("/devices/dev/controls/Temp", "20.0", ts=100, retain=True)
+    tracker = StateTracker()
+
+    full = build_state(config(), snap, message_id=1, mode=1, tracker=tracker, now=101)
+    assert "sensors" not in full["params"]["modules"][0]
+
+    snap.update_topic("/devices/dev/controls/Temp", "20.0", ts=102, retain=False)
+    delta = build_state(config(), snap, message_id=2, mode=0, tracker=tracker, now=103)
+    assert delta["params"]["modules"][0]["sensors"] == [{"code": "temp", "number": 20.0}]
+
+
+def test_value_guards_for_finite_flag_and_base64():
+    snap = WirenBoardSnapshot()
+    snap.update_topic("/devices/dev/controls/Flag/meta/type", "switch")
+    snap.update_topic("/devices/dev/controls/Flag/meta/readonly", "true")
+    snap.update_topic("/devices/dev/controls/Flag", "true")
+    msg = build_state(config(), snap, message_id=1, mode=1, tracker=StateTracker())
+    assert msg["params"]["modules"][0]["sensors"] == [{"code": "flag", "flag": 1}]
+
+    snap.update_topic("/devices/dev/controls/Blob/meta/type", "base64")
+    snap.update_topic("/devices/dev/controls/Blob", "QQ==")
+    msg = build_state(config(), snap, message_id=2, mode=1, tracker=StateTracker())
+    assert {"code": "blob", "base64": "QQ=="} in msg["params"]["modules"][0]["sensors"]
+
+    snap.devices["dev"].controls["Blob"].value = "not base64"
+    with pytest.raises(ProtocolError):
+        build_state(config(), snap, message_id=3, mode=1, tracker=StateTracker())
+
+    snap.devices["dev"].controls["Blob"].value = "QQ=="
+    snap.update_topic("/devices/dev/controls/Bad/meta/type", "temperature")
+    snap.update_topic("/devices/dev/controls/Bad", "1")
+    snap.devices["dev"].controls["Bad"].value = math.inf
+    with pytest.raises(ProtocolError):
+        build_state(config(), snap, message_id=4, mode=1, tracker=StateTracker())

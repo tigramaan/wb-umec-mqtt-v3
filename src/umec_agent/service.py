@@ -7,7 +7,9 @@ import signal
 import ssl
 import threading
 import time
-from dataclasses import dataclass
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 try:
@@ -15,12 +17,13 @@ try:
 except ImportError as exc:  # pragma: no cover - startup guard
     raise SystemExit("python3-paho-mqtt is required") from exc
 
-from .commands import CommandError, extract_p2d_action
+from .commands import CommandError, P2dAction, PlatformResponse, parse_platform_payload
 from .config import AgentConfig, load_config
 from .http_api import AgentHttpServer
 from .local_wb import WirenBoardSnapshot
 from .protocol import (
     MessageIds,
+    StateTracker,
     build_error_response,
     build_inventory,
     build_state,
@@ -39,8 +42,15 @@ class RuntimeState:
     last_inventory_ts: float = 0.0
     last_state_ts: float = 0.0
     last_error: str | None = None
+    last_error_ts: float = 0.0
     webui_enabled: bool = True
     ack_enabled: int = 1
+    inventory_dirty: bool = True
+    state_dirty: bool = False
+    last_platform_response: str | None = None
+    last_platform_response_ts: float = 0.0
+    last_command_ts: float = 0.0
+    pending_requests: OrderedDict[int, str] = field(default_factory=OrderedDict)
 
 
 class UmecAgentService:
@@ -49,9 +59,14 @@ class UmecAgentService:
         self.snapshot = WirenBoardSnapshot(
             ignored_devices=config.ignored_devices,
             include_virtual_devices=config.include_virtual_devices,
+            service_devices=config.service_devices,
+            max_modules=config.max_modules,
+            max_controls_per_module=config.max_controls_per_module,
         )
         self.state = RuntimeState()
+        self.tracker = StateTracker()
         self.ids = MessageIds(int(time.time()))
+        self.lock = threading.RLock()
         self.stop_event = threading.Event()
         self.local_client = mqtt.Client(client_id=f"umec-local-{config.platform.device_id}")
         self.platform_client = mqtt.Client(client_id=config.platform.device_id)
@@ -80,33 +95,42 @@ class UmecAgentService:
         self.stop_event.set()
 
     def status(self) -> dict[str, Any]:
-        devices = [
-            {
-                "id": device.id,
-                "title": device.display_name(),
-                "virtual": device.virtual,
-                "controls": len(device.controls),
+        with self.lock:
+            devices = [
+                {
+                    "id": device.id,
+                    "title": device.display_name(),
+                    "virtual": device.virtual,
+                    "controls": len(device.controls),
+                }
+                for device in self.snapshot.module_devices()
+            ]
+            return {
+                "mqtt_connected": self.state.platform_connected,
+                "cloud_connected": self.state.platform_connected,
+                "local_mqtt_connected": self.state.local_connected,
+                "ble_advertising": False,
+                "webui_enabled": self.state.webui_enabled,
+                "protocol": "mqtt-connector-v3",
+                "tenant": self.config.platform.tenant,
+                "device_id": self.config.platform.device_id,
+                "d2p_topic": self.config.d2p_topic,
+                "p2d_topic": self.config.p2d_topic,
+                "last_inventory_ts": int(self.state.last_inventory_ts or 0),
+                "last_state_ts": int(self.state.last_state_ts or 0),
+                "last_error": self.state.last_error,
+                "last_error_ts": int(self.state.last_error_ts or 0),
+                "ack_enabled": self.state.ack_enabled,
+                "pending_requests": len(self.state.pending_requests),
+                "pending_request_ids": list(self.state.pending_requests),
+                "inventory_dirty": self.state.inventory_dirty or self.snapshot.inventory_dirty,
+                "state_dirty": self.state.state_dirty,
+                "last_platform_response": self.state.last_platform_response,
+                "last_platform_response_ts": int(self.state.last_platform_response_ts or 0),
+                "last_command_ts": int(self.state.last_command_ts or 0),
+                "devices": devices,
+                "included_map": {item["id"]: True for item in devices},
             }
-            for device in self.snapshot.module_devices()
-        ]
-        return {
-            "mqtt_connected": self.state.platform_connected,
-            "cloud_connected": self.state.platform_connected,
-            "local_mqtt_connected": self.state.local_connected,
-            "ble_advertising": False,
-            "webui_enabled": self.state.webui_enabled,
-            "protocol": "mqtt-connector-v3",
-            "tenant": self.config.platform.tenant,
-            "device_id": self.config.platform.device_id,
-            "d2p_topic": self.config.d2p_topic,
-            "p2d_topic": self.config.p2d_topic,
-            "last_inventory_ts": int(self.state.last_inventory_ts or 0),
-            "last_state_ts": int(self.state.last_state_ts or 0),
-            "last_error": self.state.last_error,
-            "ack_enabled": self.state.ack_enabled,
-            "devices": devices,
-            "included_map": {item["id"]: True for item in devices},
-        }
 
     def _configure_clients(self) -> None:
         self.local_client.on_connect = self._on_local_connect
@@ -138,7 +162,8 @@ class UmecAgentService:
         self.platform_client.connect_async(self.config.platform.host, self.config.platform.port, keepalive=60)
 
     def _on_local_connect(self, client: mqtt.Client, _userdata: Any, _flags: dict[str, Any], rc: int) -> None:
-        self.state.local_connected = rc == 0
+        with self.lock:
+            self.state.local_connected = rc == 0
         if rc != 0:
             self._record_error(f"local MQTT connect failed rc={rc}")
             return
@@ -146,18 +171,27 @@ class UmecAgentService:
             client.subscribe(topic, qos=0)
 
     def _on_local_disconnect(self, _client: mqtt.Client, _userdata: Any, rc: int) -> None:
-        self.state.local_connected = False
+        with self.lock:
+            self.state.local_connected = False
         if rc != 0:
             self._record_error(f"local MQTT disconnected rc={rc}")
 
     def _on_local_message(self, _client: mqtt.Client, _userdata: Any, msg: mqtt.MQTTMessage) -> None:
         try:
-            self.snapshot.update_topic(msg.topic, msg.payload)
+            with self.lock:
+                changed = self.snapshot.update_topic(
+                    msg.topic,
+                    msg.payload,
+                    retain=bool(getattr(msg, "retain", False)),
+                )
+                self.state.inventory_dirty = self.state.inventory_dirty or self.snapshot.inventory_dirty
+                self.state.state_dirty = self.state.state_dirty or changed
         except Exception as exc:  # noqa: BLE001
             self._record_error(f"local topic parse failed: {exc}")
 
     def _on_platform_connect(self, client: mqtt.Client, _userdata: Any, _flags: dict[str, Any], rc: int) -> None:
-        self.state.platform_connected = rc == 0
+        with self.lock:
+            self.state.platform_connected = rc == 0
         if rc != 0:
             self._record_error(f"platform MQTT connect failed rc={rc}")
             return
@@ -166,81 +200,143 @@ class UmecAgentService:
         self._publish_state(mode=1)
 
     def _on_platform_disconnect(self, _client: mqtt.Client, _userdata: Any, rc: int) -> None:
-        self.state.platform_connected = False
+        with self.lock:
+            self.state.platform_connected = False
         if rc != 0:
             self._record_error(f"platform MQTT disconnected rc={rc}")
 
     def _on_platform_message(self, _client: mqtt.Client, _userdata: Any, msg: mqtt.MQTTMessage) -> None:
+        request_id: int | None = None
+        should_ack = False
         try:
-            message = json.loads(msg.payload.decode("utf-8"))
-            if not isinstance(message, dict):
-                raise CommandError(-32600, "JSON-RPC message must be an object")
-            if "method" not in message and ("result" in message or "error" in message):
+            with self.lock:
+                ack_enabled = self.state.ack_enabled
+            parsed = parse_platform_payload(msg.payload, ack_enabled=ack_enabled)
+            if isinstance(parsed, PlatformResponse):
+                self._handle_platform_response(parsed)
                 return
-            action = extract_p2d_action(message)
-            if action.ack_enabled is not None:
-                self.state.ack_enabled = action.ack_enabled
-            self._apply_writes(list(action.writes))
-            if self.state.ack_enabled and "id" in message:
-                self._publish_p2d_ack(build_success_response(message["id"]))
+            action = parsed
+            request_id = action.request_id
+            should_ack = bool(ack_enabled and request_id is not None)
+            self._apply_action(action)
+            if should_ack:
+                self._publish_p2d_ack(build_success_response(request_id))
         except CommandError as exc:
             self._record_error(exc.message)
-            try:
-                request_id = json.loads(msg.payload.decode("utf-8")).get("id")
-            except Exception:  # noqa: BLE001
-                request_id = None
-            if self.state.ack_enabled:
+            if request_id is not None and (should_ack or self.state.ack_enabled):
                 self._publish_p2d_ack(build_error_response(request_id, exc.code, exc.message))
         except Exception as exc:  # noqa: BLE001
             self._record_error(f"platform message failed: {exc}")
-            if self.state.ack_enabled:
-                self._publish_p2d_ack(build_error_response(None, -32050, "Internal device error"))
+            if request_id is not None and (should_ack or self.state.ack_enabled):
+                self._publish_p2d_ack(build_error_response(request_id, -32050, "Internal device error"))
 
-    def _apply_writes(self, writes: list[tuple[str, str]]) -> None:
-        command_map = self.snapshot.command_map()
-        for code, value in writes:
-            if code not in command_map:
-                raise CommandError(-32602, f"unsupported command code: {code}")
-            device_id, control_id = command_map[code]
+    def _handle_platform_response(self, response: PlatformResponse) -> None:
+        missing = False
+        with self.lock:
+            kind = self.state.pending_requests.pop(response.response_id, None)
+            missing = kind is None
+            status = "matched" if kind else "unmatched"
+            self.state.last_platform_response = f"{status}:{response.response_id}"
+            self.state.last_platform_response_ts = time.time()
+        if missing:
+            self._record_error(f"unmatched platform response id={response.response_id}")
+
+    def _apply_action(self, action: P2dAction) -> None:
+        if action.writes:
+            self._apply_writes(action)
+            with self.lock:
+                self.state.last_command_ts = time.time()
+        if action.ack_enabled is not None:
+            with self.lock:
+                self.state.ack_enabled = action.ack_enabled
+
+    def _apply_writes(self, action: P2dAction) -> None:
+        with self.lock:
+            command_map = self.snapshot.command_map()
+        for write in action.writes:
+            if write.module_id is None:
+                raise CommandError(-32602, f"unsupported root target: {write.code}")
+            target = command_map.get((write.module_id, write.code))
+            if target is None:
+                raise CommandError(-32602, f"unsupported command target: {write.module_id}/{write.code}")
+            device_id, control_id, kind = target
+            if kind != write.kind:
+                raise CommandError(-32602, f"unsupported {write.kind} target: {write.module_id}/{write.code}")
             topic = f"/devices/{device_id}/controls/{control_id}/on"
-            self.local_client.publish(topic, payload=value, qos=1, retain=False)
+            info = self.local_client.publish(topic, payload=write.value, qos=1, retain=False)
+            self._check_publish_info(info, "local command")
 
     def _publish_due_messages(self) -> None:
         now = time.time()
-        if now - self.state.last_inventory_ts >= self.config.inventory_interval_sec:
+        with self.lock:
+            inventory_due = (
+                self.state.inventory_dirty
+                or self.snapshot.inventory_dirty
+                or now - self.state.last_inventory_ts >= self.config.inventory_interval_sec
+            )
+            state_due = self.state.state_dirty or now - self.state.last_state_ts >= self.config.state_interval_sec
+        if inventory_due:
             self._publish_inventory()
-        if now - self.state.last_state_ts >= self.config.state_interval_sec:
+        if state_due:
             self._publish_state(mode=0)
 
     def _publish_inventory(self) -> None:
-        message = build_inventory(
-            self.config,
-            self.snapshot,
-            message_id=self.ids.next(),
-        )
-        self._publish_d2p(message)
-        self.state.last_inventory_ts = time.time()
+        with self.lock:
+            message_id = self.ids.next() if self.state.ack_enabled else None
+            message = build_inventory(
+                self.config,
+                self.snapshot,
+                message_id=message_id,
+                ack_enabled=self.state.ack_enabled,
+            )
+        self._publish_d2p(message, kind="inventory")
+        with self.lock:
+            self.state.last_inventory_ts = time.time()
+            self.state.inventory_dirty = False
+            self.snapshot.mark_inventory_clean()
 
     def _publish_state(self, mode: int) -> None:
-        message = build_state(
-            self.config,
-            self.snapshot,
-            message_id=self.ids.next(),
-            mode=mode,
-        )
-        self._publish_d2p(message)
-        self.state.last_state_ts = time.time()
+        with self.lock:
+            message_id = self.ids.next() if self.state.ack_enabled else None
+            message = build_state(
+                self.config,
+                self.snapshot,
+                message_id=message_id,
+                mode=mode,
+                tracker=self.tracker,
+            )
+        self._publish_d2p(message, kind="state")
+        with self.lock:
+            self.state.last_state_ts = time.time()
+            self.state.state_dirty = False
 
-    def _publish_d2p(self, message: dict[str, Any]) -> None:
+    def _publish_d2p(self, message: dict[str, Any], *, kind: str) -> None:
         payload = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
-        self.platform_client.publish(self.config.d2p_topic, payload=payload, qos=1, retain=False)
+        info = self.platform_client.publish(self.config.d2p_topic, payload=payload, qos=1, retain=False)
+        self._check_publish_info(info, f"d2p {kind}")
+        request_id = message.get("id")
+        if isinstance(request_id, int):
+            with self.lock:
+                self.state.pending_requests[request_id] = kind
+                while len(self.state.pending_requests) > self.config.max_pending_requests:
+                    dropped_id, _kind = self.state.pending_requests.popitem(last=False)
+                    self._record_error(f"dropped pending platform request id={dropped_id}")
 
     def _publish_p2d_ack(self, message: dict[str, Any]) -> None:
         payload = json.dumps(message, ensure_ascii=False, separators=(",", ":"))
-        self.platform_client.publish(self.config.d2p_topic, payload=payload, qos=1, retain=False)
+        info = self.platform_client.publish(self.config.d2p_topic, payload=payload, qos=1, retain=False)
+        self._check_publish_info(info, "p2d ack")
+
+    def _check_publish_info(self, info: Any, label: str) -> None:
+        rc = getattr(info, "rc", None)
+        success = getattr(mqtt, "MQTT_ERR_SUCCESS", 0)
+        if rc not in (None, success):
+            raise CommandError(-32050, f"{label} publish failed rc={rc}")
 
     def _record_error(self, message: str) -> None:
-        self.state.last_error = message
+        with self.lock:
+            self.state.last_error = message
+            self.state.last_error_ts = time.time()
         LOGGER.warning("%s", message)
 
 
@@ -256,11 +352,9 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
 
-    from pathlib import Path
-
     config = load_config(
-        Path(args.config) if args.config else None or Path("/etc/umec/umec-agent.json"),
-        Path(args.secret) if args.secret else None or Path("/etc/umec/umec-agent.secret.json"),
+        Path(args.config) if args.config else Path("/etc/umec/umec-agent.json"),
+        Path(args.secret) if args.secret else Path("/etc/umec/umec-agent.secret.json"),
     )
     service = UmecAgentService(config)
     signal.signal(signal.SIGTERM, lambda _signum, _frame: service.stop())

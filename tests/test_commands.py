@@ -1,58 +1,124 @@
+import json
+
 import pytest
 
-from umec_agent.commands import CommandError, extract_command_writes, extract_p2d_action
+from umec_agent.commands import CommandError, PlatformResponse, extract_p2d_action, parse_platform_payload
 
 
-def test_extracts_module_parameter_writes():
+def test_accepts_pdf_top_level_commands_with_typed_targets():
     message = {
         "jsonrpc": "2.0",
         "method": "commands",
-        "params": {
-            "modules": [
-                {
-                    "id": "relay",
-                    "parameters": [{"code": "wb_gpio.k1", "flag": 1}],
-                }
-            ]
-        },
-    }
-
-    assert extract_command_writes(message) == [("wb_gpio.k1", "1")]
-
-
-def test_rejects_empty_command_message():
-    with pytest.raises(CommandError) as err:
-        extract_command_writes({"jsonrpc": "2.0", "method": "commands", "params": {}})
-
-    assert err.value.code == -32602
-
-
-def test_accepts_config_without_local_writes():
-    message = {"jsonrpc": "2.0", "method": "config", "params": {"device": {"ack": {"enabled": 1}}}}
-
-    assert extract_command_writes(message) == []
-
-
-def test_accepts_pdf_top_level_commands():
-    message = {
-        "jsonrpc": "2.0",
-        "method": "commands",
+        "id": 2001,
         "params": {
             "timestamp": 1774966400,
-            "parameters": [{"code": "relay01", "str": "1"}],
-            "commands": [{"code": "activate", "args": [{"code": "sceneId", "str": "evening"}]}],
-            "modules": [{"id": "dev-01", "parameters": [{"code": "brightness", "str": "75"}]}],
+            "modules": [
+                {"id": "dev-01", "parameters": [{"code": "brightness", "str": "75"}]},
+                {"id": "dev-02", "commands": [{"code": "reset", "args": []}]},
+            ],
         },
     }
 
-    assert extract_command_writes(message) == [
-        ("relay01", "1"),
-        ("activate", "evening"),
-        ("brightness", "75"),
+    action = extract_p2d_action(message)
+    assert action.request_id == 2001
+    assert [(w.module_id, w.code, w.kind, w.value) for w in action.writes] == [
+        ("dev-01", "brightness", "parameter", "75"),
+        ("dev-02", "reset", "command", "1"),
     ]
 
 
-def test_accepts_pdf_top_level_ack_config():
-    message = {"jsonrpc": "2.0", "method": "config", "params": {"timestamp": 1, "ack": {"enabled": 0}}}
+def test_rejects_legacy_device_path_duplicate_unknown_sections_and_bad_ids():
+    base = {"jsonrpc": "2.0", "method": "commands", "id": 1, "params": {"timestamp": 1}}
+    with pytest.raises(CommandError, match="params.device"):
+        extract_p2d_action({**base, "params": {"timestamp": 1, "device": {"parameters": []}}})
+    with pytest.raises(CommandError, match="duplicate"):
+        extract_p2d_action(
+            {
+                **base,
+                "params": {
+                    "timestamp": 1,
+                    "modules": [
+                        {
+                            "id": "dev",
+                            "parameters": [{"code": "relay", "str": "1"}, {"code": "relay", "str": "0"}],
+                        }
+                    ],
+                },
+            }
+        )
+    with pytest.raises(CommandError):
+        parse_platform_payload(json.dumps({**base, "id": True}).encode(), ack_enabled=1)
+    with pytest.raises(CommandError):
+        parse_platform_payload(json.dumps({"jsonrpc": "2.0", "method": "commands", "params": {}}).encode(), ack_enabled=1)
 
-    assert extract_p2d_action(message).ack_enabled == 0
+
+def test_command_argument_and_parameter_shapes_are_strict():
+    with pytest.raises(CommandError, match="parameter"):
+        extract_p2d_action(
+            {
+                "jsonrpc": "2.0",
+                "method": "commands",
+                "params": {
+                    "timestamp": 1,
+                    "modules": [{"id": "dev", "parameters": [{"code": "relay", "flag": 1}]}],
+                },
+            }
+        )
+    with pytest.raises(CommandError, match="unsupported command argument"):
+        extract_p2d_action(
+            {
+                "jsonrpc": "2.0",
+                "method": "commands",
+                "params": {
+                    "timestamp": 1,
+                    "modules": [
+                        {
+                            "id": "dev",
+                            "commands": [
+                                {"code": "set", "args": [{"code": "a", "str": "1"}, {"code": "b", "str": "2"}]}
+                            ],
+                        }
+                    ],
+                },
+            }
+        )
+
+
+def test_ack_on_off_and_unsupported_firmware_config():
+    assert (
+        parse_platform_payload(
+            b'{"jsonrpc":"2.0","method":"config","id":7,"params":{"timestamp":1,"ack":{"enabled":0}}}',
+            ack_enabled=1,
+        ).ack_enabled
+        == 0
+    )
+    assert (
+        parse_platform_payload(
+            b'{"jsonrpc":"2.0","method":"commands","params":{"timestamp":1,"modules":[{"id":"m","parameters":[{"code":"p","str":"1"}]}]}}',
+            ack_enabled=0,
+        ).request_id
+        is None
+    )
+    with pytest.raises(CommandError) as err:
+        parse_platform_payload(
+            b'{"jsonrpc":"2.0","method":"config","id":8,"params":{"timestamp":1,"firmware":{"url":"https://fw"}}}',
+            ack_enabled=1,
+        )
+    assert err.value.code == -32010
+    with pytest.raises(CommandError) as module_err:
+        parse_platform_payload(
+            b'{"jsonrpc":"2.0","method":"config","id":9,"params":{"timestamp":1,"modules":[{"id":"m","firmware":{"url":"https://fw"}}]}}',
+            ack_enabled=1,
+        )
+    assert module_err.value.code == -32010
+
+
+def test_responses_are_classified_and_invalid_payloads_rejected():
+    response = parse_platform_payload(b'{"jsonrpc":"2.0","id":3,"result":{"accepted":1}}', ack_enabled=1)
+    assert isinstance(response, PlatformResponse)
+    assert response.response_id == 3
+    with pytest.raises(CommandError) as parse_err:
+        parse_platform_payload(b"{", ack_enabled=1)
+    assert parse_err.value.code == -32700
+    with pytest.raises(CommandError):
+        parse_platform_payload("{}".encode("utf-16"), ack_enabled=1)

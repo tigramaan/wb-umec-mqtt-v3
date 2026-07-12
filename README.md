@@ -1,78 +1,93 @@
 # WB UMEC MQTT v3 Agent
 
 Installable WirenBoard agent for publishing controller and device telemetry to
-the UMEC platform through the UMEC MQTT Connector Protocol v3.
+the UMEC platform with the UMEC MQTT Connector Protocol v3.
 
 The package preserves the local UMEC Agent v1 control surface in WirenBoard
 Web UI (`umec_agent` virtual device, `umec-agent.service`, and
-`http://127.0.0.1:8088/api/status`) while replacing the cloud protocol with
-UMEC MQTT v3.
+`http://127.0.0.1:8088/api/status`) while replacing only the cloud protocol.
 
-## What It Does
+## Protocol Behavior
 
-- Reads native WirenBoard MQTT topics from the local broker.
-- Builds a controller inventory with physical WB devices as child modules.
-- Publishes JSON-RPC v3 `inventory` and `state` messages to the UMEC platform.
-- Subscribes to v3 platform-to-device `commands` and `config` messages.
-- Applies supported write commands back to local WB controls.
-- Exposes a local status HTTP API used by the preserved WirenBoard UI.
-- Ships a Debian package layout for clean WirenBoard installation.
+- Publishes only `<tenant>/<deviceId>/d2p` and subscribes only to
+  `<tenant>/<deviceId>/p2d`.
+- Uses JSON-RPC 2.0 over MQTT QoS 1 with retain disabled.
+- Uses verified TLS by default for the platform connection. `insecure_tls`
+  exists only for controlled test environments.
+- Sends PDF-shaped `inventory` with `protocol`, `protocols`, optional `ack`,
+  integer UTC `timestamp`, primary `device`, `modules`, and `models`.
+- `DeviceInfo` contains only `id` plus optional model/version fields. Native
+  WB device IDs are module IDs. Controls are model schema and state entries,
+  not child modules.
+- Module-local control codes are derived from the WB control ID only.
+  Normalized collisions inside one module are rejected before publishing.
+- Read-only controls are sensors, writable non-pushbutton controls are
+  parameters, and pushbutton/action controls are commands.
+- State packets have no `ack`. Mode `1` is a snapshot; mode `0` is a true
+  delta with unchanged values omitted. Root and module online fields are kept
+  as heartbeats.
+- Retained WB startup values are cached for inventory/context but are not fresh
+  telemetry until a non-retained broker echo is observed.
+- Active and cleared errors use stable transport codes such as
+  `device_failure` and `sensor_disconnected`; localized WB strings are never
+  used as error codes.
+- P2D accepts only top-level PDF `commands` and `config` sections plus
+  `modules[]`. Legacy `params.device` and global/direct command fallbacks are
+  rejected.
+- ACK success means only `{"accepted":1}` after the local MQTT publish request
+  was accepted. Application is shown later by the WB echo and following state
+  delta.
+- Firmware/OTA config is unsupported by this agent and returns
+  `-32010 Unsupported mode`.
 
 ## Runtime Topics
 
-Device to platform:
-
 ```text
 <tenant>/<deviceId>/d2p
-```
-
-Platform to device:
-
-```text
 <tenant>/<deviceId>/p2d
 ```
 
-Messages use JSON-RPC 2.0, QoS 1, retain disabled.
+## Configuration
 
-## Install On WirenBoard
+Public config lives in `/etc/umec/umec-agent.json`; secrets live in
+`/etc/umec/umec-agent.secret.json` with mode `0600`.
 
-Build the package on Linux:
+By default the agent excludes `umec_agent`, includes physical devices, and also
+includes controller service devices `system`, `network`, and `wbrules` even
+when general virtual-device inclusion is disabled.
 
-```bash
-python3 tools/build_deb.py
-sudo apt install ./dist/wb-umec-mqtt-v3-agent_0.1.0_all.deb
+Important non-secret settings:
+
+```json
+{
+  "include_virtual_devices": false,
+  "ignored_devices": ["umec_agent"],
+  "service_devices": ["system", "network", "wbrules"],
+  "max_modules": 256,
+  "max_controls_per_module": 512,
+  "max_pending_requests": 128
+}
 ```
 
-Configure the platform connection:
+## Live Installation Gate
 
-```bash
-sudo umec-agent-setup \
-  --host iot.umec.space \
-  --port 8883 \
-  --tenant tenant-a \
-  --device-id wb-aw4otjo3-v3 \
-  --username tenant-a__wb-aw4otjo3-v3 \
-  --password 'set-real-password'
-```
+Do not install, restart services, change MQTT/Wi-Fi credentials, or send
+production platform traffic from development verification. Build and test
+locally first. Install on a real WirenBoard only during an approved live
+deployment window with the correct tenant credentials.
 
-Start the service:
-
-```bash
-sudo systemctl enable --now umec-agent
-```
-
-Check local status:
-
-```bash
-curl http://127.0.0.1:8088/api/status
-```
-
-## Development
+## Build And Test
 
 Run unit tests:
 
 ```bash
 python -m pytest
+```
+
+Compile sources:
+
+```bash
+python -m compileall -q src tests tools
 ```
 
 Build a Debian artifact:
@@ -81,13 +96,19 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.1.0_all.deb`.
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.1.0_all.deb`. The package
+builder synchronizes the Debian version from `pyproject.toml`, uses a
+deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
+modes.
 
-## Security Boundaries
+## Local Status API
 
-- Tenant and device identity are taken from local provisioning config.
-- Secrets live in `/etc/umec/umec-agent.secret.json` with mode `0600`.
-- Logs must not include passwords or tokens.
-- The agent writes only local WB control `/on` topics for mapped commands.
-- Production broker ACLs must still restrict each device to its own D2P/P2D
-  topics.
+The local status API remains:
+
+```bash
+curl http://127.0.0.1:8088/api/status
+```
+
+It reports the v1-compatible status fields plus non-secret v3 diagnostics such
+as pending request count, inventory/state dirtiness, last platform response,
+ACK state, and last error time.

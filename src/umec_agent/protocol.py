@@ -1,15 +1,24 @@
 from __future__ import annotations
 
+import base64
+import binascii
 import itertools
+import math
 import time
+from dataclasses import dataclass, field
 from typing import Any
 
 from .config import AgentConfig
-from .local_wb import WirenBoardSnapshot, stable_code
+from .local_wb import ControlState, DeviceState, WirenBoardSnapshot, stable_code
 
 
 JSONRPC_VERSION = "2.0"
 PROTOCOL_NAME = "mqtt-connector-v3"
+SAFE_JSONRPC_ID_MAX = 9_007_199_254_740_991
+
+
+class ProtocolError(ValueError):
+    pass
 
 
 class MessageIds:
@@ -20,99 +29,72 @@ class MessageIds:
         return next(self._counter)
 
 
+@dataclass
+class StateTracker:
+    sent_values: dict[tuple[str, str, str], Any] = field(default_factory=dict)
+    sent_online: dict[str, int] = field(default_factory=dict)
+    active_errors: set[tuple[str, str]] = field(default_factory=set)
+
+    def reset(self) -> None:
+        self.sent_values.clear()
+        self.sent_online.clear()
+        self.active_errors.clear()
+
+
 def build_inventory(
     config: AgentConfig,
     snapshot: WirenBoardSnapshot,
     *,
-    message_id: int,
+    message_id: int | None,
+    ack_enabled: int = 1,
     now: float | None = None,
 ) -> dict[str, Any]:
     ts = int(now or time.time())
-    modules = [
-        {
-            "id": module_id(config, device.id),
-            "name": device.display_name(),
-            "model": stable_code(device.meta.get("device_type") or device.id),
-            "wbDeviceId": device.id,
-            "controls": [
-                {
-                    "id": control.control_id,
-                    "code": control.code,
-                    "type": control.control_type,
-                    "readonly": control.readonly,
-                    "writable": control.is_writable,
-                }
-                for control in sorted(device.controls.values(), key=lambda item: item.control_id)
-            ],
-        }
-        for device in snapshot.module_devices()
-    ]
-    return {
-        "jsonrpc": JSONRPC_VERSION,
-        "id": message_id,
-        "method": "inventory",
-        "params": {
-            "protocol": PROTOCOL_NAME,
-            "protocols": [PROTOCOL_NAME],
-            "timestamp": ts,
-            "ack": {"enabled": 1},
-            "device": {
-                "id": config.platform.device_id,
-                "name": config.platform.device_id,
-                "role": "wirenboard-hub",
-            },
-            "modules": modules,
-            "models": build_models(modules),
+    modules = [_device_info(device) for device in snapshot.module_devices()]
+    message = _request("inventory", message_id)
+    message["params"] = {
+        "protocol": PROTOCOL_NAME,
+        "protocols": [PROTOCOL_NAME],
+        "ack": {"enabled": 1 if ack_enabled else 0},
+        "timestamp": ts,
+        "device": {
+            "id": config.platform.device_id,
+            "modelCode": "wirenboard-controller",
         },
+        "modules": modules,
+        "models": _build_models(snapshot.module_devices()),
     }
+    return message
 
 
 def build_state(
     config: AgentConfig,
     snapshot: WirenBoardSnapshot,
     *,
-    message_id: int,
+    message_id: int | None,
     mode: int = 0,
+    tracker: StateTracker | None = None,
     now: float | None = None,
 ) -> dict[str, Any]:
-    now_ts = now or time.time()
-    params: dict[str, Any] = {
-        "timestamp": int(now_ts),
-        "mode": mode,
-        "ack": {"enabled": 1},
-        "device": {
-            "id": config.platform.device_id,
-            "online": 1,
-            "parameters": [
-                {"code": "connection_profile", "str": "v3"},
-                {"code": "controller_role", "str": "wirenboard-hub"},
-            ],
-        },
-        "modules": [],
-    }
-
+    if mode not in (0, 1):
+        raise ProtocolError("state mode must be 0 or 1")
+    if mode == 1 and tracker:
+        tracker.reset()
+    ts = int(now or time.time())
+    device_state = {"id": config.platform.device_id, "online": 1}
+    modules = []
     for device in snapshot.module_devices():
-        sensors = []
-        parameters = []
-        for control in sorted(device.controls.values(), key=lambda item: item.control_id):
-            entry = control.value_entry(now_ts, config.stale_after_sec)
-            sensors.append(entry)
-            if control.is_writable:
-                parameters.append({"code": control.code, "str": _string_value(control.value)})
-        params["modules"].append(
-            {
-                "id": module_id(config, device.id),
-                "online": 1,
-                "sensors": sensors,
-                "parameters": parameters,
-            }
-        )
-    return {
-        "jsonrpc": JSONRPC_VERSION,
-        "id": message_id,
-        "method": "state",
-        "params": params,
+        entry = _module_state(device, mode=mode, tracker=tracker)
+        if mode == 1 or _has_delta_content(entry):
+            modules.append(entry)
+    message = _request("state", message_id)
+    message["params"] = {
+        "mode": mode,
+        "timestamp": ts,
+        "device": device_state,
+        "modules": modules,
     }
+    return message
 
 
 def build_success_response(request_id: Any) -> dict[str, Any]:
@@ -127,13 +109,163 @@ def build_error_response(request_id: Any, code: int, message: str) -> dict[str, 
     }
 
 
-def module_id(config: AgentConfig, wb_device_id: str) -> str:
-    return f"{config.platform.device_id}-{stable_code(wb_device_id)}"
+def validate_jsonrpc_id(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ProtocolError("JSON-RPC id must be a safe numeric integer")
+    if value < 0 or value > SAFE_JSONRPC_ID_MAX:
+        raise ProtocolError("JSON-RPC id is outside safe numeric range")
+    return value
 
 
-def build_models(modules: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    model_ids = sorted({str(module.get("model")) for module in modules if module.get("model")})
-    return [{"id": model_id, "name": model_id} for model_id in model_ids]
+def _request(method: str, message_id: int | None) -> dict[str, Any]:
+    message: dict[str, Any] = {"jsonrpc": JSONRPC_VERSION, "method": method}
+    if message_id is not None:
+        message["id"] = validate_jsonrpc_id(message_id)
+    return message
+
+
+def _device_info(device: DeviceState) -> dict[str, Any]:
+    info = {
+        "id": device.id,
+        "modelCode": _model_code(device),
+    }
+    if firmware := device.meta.get("fw_version") or device.meta.get("firmware"):
+        info["firmwareVersion"] = str(firmware)
+    if hw := device.meta.get("hw_version") or device.meta.get("hardware"):
+        info["hardwareVersion"] = str(hw)
+    return info
+
+
+def _model_code(device: DeviceState) -> str:
+    return stable_code(str(device.meta.get("device_type") or device.meta.get("hw") or device.id))
+
+
+def _build_models(devices: list[DeviceState]) -> list[dict[str, Any]]:
+    models: dict[str, dict[str, Any]] = {}
+    for device in devices:
+        model_code = _model_code(device)
+        model = models.setdefault(
+            model_code,
+            {
+                "modelCode": model_code,
+                "definition": {
+                    "sensorsSchema": {},
+                    "parametersSchema": {},
+                    "commandsSchema": {},
+                    "metadata": {"source": "wirenboard"},
+                },
+            },
+        )
+        definition = model["definition"]
+        for control in sorted(device.controls.values(), key=lambda item: item.control_id):
+            schema = _control_schema(control)
+            if control.is_sensor:
+                definition["sensorsSchema"].setdefault(control.code, schema)
+            elif control.is_parameter:
+                definition["parametersSchema"].setdefault(control.code, schema)
+            elif control.is_command:
+                definition["commandsSchema"].setdefault(control.code, schema)
+    return [models[key] for key in sorted(models)]
+
+
+def _control_schema(control: ControlState) -> dict[str, Any]:
+    schema_type = "string"
+    if control.control_type in ("temperature", "value", "voltage", "power", "current"):
+        schema_type = "number"
+    elif control.control_type in ("switch", "alarm"):
+        schema_type = "bool"
+    elif control.control_type == "base64":
+        schema_type = "base64"
+    return {
+        "type": schema_type,
+        "metadata": {
+            "sourceId": control.control_id,
+            "labelKey": control.label_key(),
+        },
+    }
+
+
+def _module_state(
+    device: DeviceState,
+    *,
+    mode: int,
+    tracker: StateTracker | None,
+) -> dict[str, Any]:
+    module_id = device.id
+    entry: dict[str, Any] = {"id": module_id, "online": device.online}
+    if tracker:
+        tracker.sent_online[module_id] = device.online
+    sensors = []
+    parameters = []
+    errors = _device_errors(device, mode=mode, tracker=tracker)
+    for control in sorted(device.controls.values(), key=lambda item: item.control_id):
+        control_errors = _control_errors(module_id, control, mode=mode, tracker=tracker)
+        if control.is_sensor and _should_send_value(module_id, "sensor", control, mode, tracker):
+            sensor_entry = _sensor_entry(control)
+            if control_errors:
+                sensor_entry["errors"] = control_errors
+            sensors.append(sensor_entry)
+        elif control.is_parameter and _should_send_value(module_id, "parameter", control, mode, tracker):
+            parameters.append({"code": control.code, "str": _string_value(control.value)})
+        elif control_errors:
+            errors.extend(control_errors)
+    if sensors:
+        entry["sensors"] = sensors
+    if parameters:
+        entry["parameters"] = parameters
+    if mode == 1:
+        entry["errors"] = errors
+    elif errors:
+        entry["errors"] = errors
+    return entry
+
+
+def _should_send_value(
+    module_id: str,
+    section: str,
+    control: ControlState,
+    mode: int,
+    tracker: StateTracker | None,
+) -> bool:
+    if not control.fresh:
+        return False
+    value = _normalized_value(control)
+    key = (module_id, section, control.code)
+    if mode == 1 or tracker is None:
+        if tracker:
+            tracker.sent_values[key] = value
+        return True
+    if tracker.sent_values.get(key) != value:
+        tracker.sent_values[key] = value
+        return True
+    return False
+
+
+def _sensor_entry(control: ControlState) -> dict[str, Any]:
+    value = control.value
+    entry: dict[str, Any] = {"code": control.code}
+    if control.control_type == "base64":
+        text = str(value or "")
+        try:
+            base64.b64decode(text.encode("ascii"), validate=True)
+        except (binascii.Error, UnicodeEncodeError) as exc:
+            raise ProtocolError(f"invalid base64 for {control.device_id}/{control.control_id}") from exc
+        entry["base64"] = text
+    elif isinstance(value, bool):
+        entry["flag"] = 1 if value else 0
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        if not math.isfinite(float(value)):
+            raise ProtocolError(f"non-finite numeric value for {control.device_id}/{control.control_id}")
+        entry["number"] = value
+    else:
+        entry["str"] = "" if value is None else str(value)
+    return entry
+
+
+def _normalized_value(control: ControlState) -> Any:
+    if control.is_parameter:
+        return _string_value(control.value)
+    return tuple(sorted(_sensor_entry(control).items()))
 
 
 def _string_value(value: Any) -> str:
@@ -142,3 +274,45 @@ def _string_value(value: Any) -> str:
     if value is None:
         return ""
     return str(value)
+
+
+def _device_errors(device: DeviceState, *, mode: int, tracker: StateTracker | None) -> list[dict[str, int | str]]:
+    return _error_delta(device.id, device.active_errors, mode=mode, tracker=tracker)
+
+
+def _control_errors(
+    module_id: str,
+    control: ControlState,
+    *,
+    mode: int,
+    tracker: StateTracker | None,
+) -> list[dict[str, int | str]]:
+    return _error_delta(f"{module_id}:{control.code}", control.active_errors, mode=mode, tracker=tracker)
+
+
+def _error_delta(
+    scope: str,
+    active_codes: tuple[str, ...],
+    *,
+    mode: int,
+    tracker: StateTracker | None,
+) -> list[dict[str, int | str]]:
+    active = {(scope, code) for code in active_codes}
+    if tracker is None:
+        return [{"code": code, "state": 1} for code in active_codes]
+    previous = {item for item in tracker.active_errors if item[0] == scope}
+    if mode == 1:
+        tracker.active_errors.difference_update(previous)
+        tracker.active_errors.update(active)
+        return [{"code": code, "state": 1} for code in active_codes]
+    new_errors = active - previous
+    clears = previous - active
+    tracker.active_errors.difference_update(clears)
+    tracker.active_errors.update(new_errors)
+    result = [{"code": code, "state": 1} for _scope, code in sorted(new_errors)]
+    result.extend({"code": code, "state": 0} for _scope, code in sorted(clears))
+    return result
+
+
+def _has_delta_content(entry: dict[str, Any]) -> bool:
+    return any(key in entry for key in ("online", "sensors", "parameters", "errors"))

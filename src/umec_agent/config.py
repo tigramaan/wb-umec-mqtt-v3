@@ -41,9 +41,11 @@ class AgentConfig:
     state_interval_sec: int = 30
     stale_after_sec: int = 120
     include_virtual_devices: bool = False
-    ignored_devices: tuple[str, ...] = field(
-        default=("umec_agent", "system", "network", "wbrules")
-    )
+    ignored_devices: tuple[str, ...] = field(default=("umec_agent",))
+    service_devices: tuple[str, ...] = field(default=("system", "network", "wbrules"))
+    max_modules: int = 256
+    max_controls_per_module: int = 512
+    max_pending_requests: int = 128
 
     @property
     def d2p_topic(self) -> str:
@@ -73,6 +75,35 @@ def _merge_secret(config: dict[str, Any], secret: dict[str, Any]) -> dict[str, A
     platform.update({k: v for k, v in secret_platform.items() if v is not None})
     merged["platform"] = platform
     return merged
+
+
+def redacted_config(config: AgentConfig) -> dict[str, Any]:
+    return {
+        "local_mqtt": {
+            "host": config.local_mqtt.host,
+            "port": config.local_mqtt.port,
+            "username": bool(config.local_mqtt.username),
+            "password": "***" if config.local_mqtt.password else None,
+        },
+        "platform": {
+            "host": config.platform.host,
+            "port": config.platform.port,
+            "tenant": config.platform.tenant,
+            "device_id": config.platform.device_id,
+            "username": bool(config.platform.username),
+            "password": "***" if config.platform.password else None,
+            "tls": config.platform.tls,
+            "ca_file": config.platform.ca_file,
+            "insecure_tls": config.platform.insecure_tls,
+        },
+        "http_host": config.http_host,
+        "http_port": config.http_port,
+        "inventory_interval_sec": config.inventory_interval_sec,
+        "state_interval_sec": config.state_interval_sec,
+        "include_virtual_devices": config.include_virtual_devices,
+        "ignored_devices": list(config.ignored_devices),
+        "service_devices": list(config.service_devices),
+    }
 
 
 def load_config(
@@ -112,11 +143,19 @@ def load_config(
 
     ignored = raw.get("ignored_devices")
     if ignored is None:
-        ignored_tuple = ("umec_agent", "system", "network", "wbrules")
+        ignored_tuple = ("umec_agent",)
     elif isinstance(ignored, list) and all(isinstance(item, str) for item in ignored):
         ignored_tuple = tuple(ignored)
     else:
         raise ValueError("ignored_devices must be a string array")
+
+    service_devices = raw.get("service_devices")
+    if service_devices is None:
+        service_tuple = ("system", "network", "wbrules")
+    elif isinstance(service_devices, list) and all(isinstance(item, str) for item in service_devices):
+        service_tuple = tuple(service_devices)
+    else:
+        raise ValueError("service_devices must be a string array")
 
     return AgentConfig(
         local_mqtt=local_mqtt,
@@ -128,4 +167,8 @@ def load_config(
         stale_after_sec=int(raw.get("stale_after_sec", 120)),
         include_virtual_devices=bool(raw.get("include_virtual_devices", False)),
         ignored_devices=ignored_tuple,
+        service_devices=service_tuple,
+        max_modules=int(raw.get("max_modules", 256)),
+        max_controls_per_module=int(raw.get("max_controls_per_module", 512)),
+        max_pending_requests=int(raw.get("max_pending_requests", 128)),
     )

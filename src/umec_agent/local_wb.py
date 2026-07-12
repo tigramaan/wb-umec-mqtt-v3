@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 import time
 from dataclasses import dataclass, field
@@ -9,6 +10,11 @@ from typing import Any
 CONTROL_VALUE_RE = re.compile(r"^/devices/([^/]+)/controls/([^/]+)$")
 CONTROL_META_RE = re.compile(r"^/devices/([^/]+)/controls/([^/]+)/meta/([^/]+)$")
 DEVICE_META_RE = re.compile(r"^/devices/([^/]+)/meta/([^/]+)$")
+SERVICE_DEVICES = frozenset(("system", "network", "wbrules"))
+
+
+class SnapshotError(ValueError):
+    pass
 
 
 def stable_code(value: str) -> str:
@@ -30,11 +36,22 @@ def coerce_payload(payload: bytes | str) -> Any:
     if lowered in ("true", "false"):
         return lowered == "true"
     try:
-        if "." in stripped:
-            return float(stripped)
+        if any(ch in stripped for ch in ".eE"):
+            value = float(stripped)
+            return value if math.isfinite(value) else stripped
         return int(stripped)
     except ValueError:
         return stripped
+
+
+def truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on", "error", "disconnected")
+    return bool(value)
 
 
 @dataclass
@@ -44,7 +61,8 @@ class ControlState:
     code: str
     value: Any = None
     meta: dict[str, Any] = field(default_factory=dict)
-    last_seen: float = field(default_factory=time.time)
+    last_seen: float = 0.0
+    fresh: bool = False
 
     @property
     def readonly(self) -> bool:
@@ -57,33 +75,36 @@ class ControlState:
 
     @property
     def control_type(self) -> str:
-        raw = self.meta.get("type")
-        return str(raw or "text").lower()
+        return str(self.meta.get("type") or "text").lower()
 
     @property
-    def is_switch_like(self) -> bool:
-        return self.control_type in ("switch", "pushbutton")
+    def is_pushbutton(self) -> bool:
+        return self.control_type in ("pushbutton", "button", "action")
 
     @property
     def is_writable(self) -> bool:
-        return not self.readonly or self.is_switch_like
+        return not self.readonly or self.is_pushbutton
 
-    def value_entry(self, now: float, stale_after_sec: int) -> dict[str, Any]:
-        entry: dict[str, Any] = {
-            "code": self.code,
-            "status": freshness_status(self.last_seen, now, stale_after_sec),
-            "lastSeen": int(self.last_seen),
-        }
-        value = self.value
-        if isinstance(value, bool):
-            entry["flag"] = 1 if value else 0
-        elif isinstance(value, (int, float)) and not isinstance(value, bool):
-            entry["number"] = value
-        elif value is not None:
-            entry["str"] = str(value)
-        else:
-            entry["str"] = ""
-        return entry
+    @property
+    def is_sensor(self) -> bool:
+        return self.readonly and not self.is_pushbutton
+
+    @property
+    def is_parameter(self) -> bool:
+        return self.is_writable and not self.is_pushbutton
+
+    @property
+    def is_command(self) -> bool:
+        return self.is_pushbutton
+
+    @property
+    def active_errors(self) -> tuple[str, ...]:
+        if truthy(self.meta.get("error")) or truthy(self.meta.get("disconnected")):
+            return ("sensor_disconnected",)
+        return ()
+
+    def label_key(self) -> str:
+        return f"wb.{stable_code(self.device_id)}.{self.code}"
 
 
 @dataclass
@@ -95,8 +116,21 @@ class DeviceState:
 
     @property
     def virtual(self) -> bool:
-        raw = self.meta.get("driver")
-        return str(raw or "").lower() == "virtual"
+        return str(self.meta.get("driver") or "").lower() == "virtual"
+
+    @property
+    def failed(self) -> bool:
+        return truthy(self.meta.get("error")) or truthy(self.meta.get("disconnected"))
+
+    @property
+    def online(self) -> int:
+        return 0 if self.failed else 1
+
+    @property
+    def active_errors(self) -> tuple[str, ...]:
+        if self.failed:
+            return ("device_failure",)
+        return ()
 
     def display_name(self) -> str:
         return self.title or self.id
@@ -106,36 +140,60 @@ class WirenBoardSnapshot:
     def __init__(
         self,
         *,
-        ignored_devices: tuple[str, ...] = (),
+        ignored_devices: tuple[str, ...] = ("umec_agent",),
         include_virtual_devices: bool = False,
+        service_devices: tuple[str, ...] = tuple(SERVICE_DEVICES),
+        max_modules: int = 256,
+        max_controls_per_module: int = 512,
     ) -> None:
         self.devices: dict[str, DeviceState] = {}
         self.ignored_devices = set(ignored_devices)
         self.include_virtual_devices = include_virtual_devices
+        self.service_devices = set(service_devices)
+        self.max_modules = max_modules
+        self.max_controls_per_module = max_controls_per_module
+        self.inventory_dirty = True
 
-    def update_topic(self, topic: str, payload: bytes | str, ts: float | None = None) -> bool:
+    def update_topic(
+        self,
+        topic: str,
+        payload: bytes | str,
+        ts: float | None = None,
+        *,
+        retain: bool = False,
+    ) -> bool:
         ts = ts or time.time()
         value = coerce_payload(payload)
+        changed = False
         if match := CONTROL_VALUE_RE.match(topic):
             device_id, control_id = match.groups()
             control = self._ensure_control(device_id, control_id)
+            changed = control.value != value or (not retain and not control.fresh)
             control.value = value
-            control.last_seen = ts
-            return True
+            if not retain:
+                control.last_seen = ts
+                control.fresh = True
+            return changed
         if match := CONTROL_META_RE.match(topic):
             device_id, control_id, meta_key = match.groups()
             control = self._ensure_control(device_id, control_id)
+            old_code = control.code
+            changed = control.meta.get(meta_key) != value
             control.meta[meta_key] = value
-            control.last_seen = ts
-            return True
+            if meta_key == "readonly" or meta_key == "type" or control.code != old_code:
+                self.inventory_dirty = True
+            return changed
         if match := DEVICE_META_RE.match(topic):
             device_id, meta_key = match.groups()
             device = self._ensure_device(device_id)
             if meta_key == "name":
+                changed = device.title != str(value)
                 device.title = str(value)
             else:
+                changed = device.meta.get(meta_key) != value
                 device.meta[meta_key] = value
-            return True
+            self.inventory_dirty = self.inventory_dirty or changed
+            return changed
         return False
 
     def module_devices(self) -> list[DeviceState]:
@@ -143,42 +201,53 @@ class WirenBoardSnapshot:
         for device in self.devices.values():
             if device.id in self.ignored_devices:
                 continue
-            if device.virtual and not self.include_virtual_devices:
+            if device.virtual and not self.include_virtual_devices and device.id not in self.service_devices:
                 continue
             if not device.controls:
                 continue
+            if len(device.controls) > self.max_controls_per_module:
+                raise SnapshotError(f"module {device.id} exceeds max_controls_per_module")
+            self._check_control_code_collisions(device)
             result.append(device)
+        if len(result) > self.max_modules:
+            raise SnapshotError("snapshot exceeds max_modules")
         return sorted(result, key=lambda item: item.id)
 
-    def command_map(self) -> dict[str, tuple[str, str]]:
-        mapping: dict[str, tuple[str, str]] = {}
+    def command_map(self) -> dict[tuple[str | None, str], tuple[str, str, str]]:
+        mapping: dict[tuple[str | None, str], tuple[str, str, str]] = {}
         for device in self.module_devices():
             for control in device.controls.values():
-                if control.is_writable:
-                    target = (device.id, control.control_id)
-                    mapping[control.code] = target
-                    mapping[f"{stable_code(device.id)}.{control.code}"] = target
+                if control.is_parameter:
+                    mapping[(device.id, control.code)] = (device.id, control.control_id, "parameter")
+                elif control.is_command:
+                    mapping[(device.id, control.code)] = (device.id, control.control_id, "command")
         return mapping
+
+    def mark_inventory_clean(self) -> None:
+        self.inventory_dirty = False
 
     def _ensure_device(self, device_id: str) -> DeviceState:
         if device_id not in self.devices:
             self.devices[device_id] = DeviceState(id=device_id)
+            self.inventory_dirty = True
         return self.devices[device_id]
 
     def _ensure_control(self, device_id: str, control_id: str) -> ControlState:
         device = self._ensure_device(device_id)
         if control_id not in device.controls:
-            code = stable_code(f"{device_id}_{control_id}")
             device.controls[control_id] = ControlState(
                 device_id=device_id,
                 control_id=control_id,
-                code=code,
+                code=stable_code(control_id),
             )
+            self.inventory_dirty = True
         return device.controls[control_id]
 
-
-def freshness_status(last_seen: float, now: float, stale_after_sec: int) -> str:
-    age = max(0.0, now - last_seen)
-    if age > stale_after_sec:
-        return "stale"
-    return "ok"
+    def _check_control_code_collisions(self, device: DeviceState) -> None:
+        seen: dict[str, str] = {}
+        for control in sorted(device.controls.values(), key=lambda item: item.control_id):
+            previous = seen.setdefault(control.code, control.control_id)
+            if previous != control.control_id:
+                raise SnapshotError(
+                    f"module {device.id} has duplicate normalized control code {control.code}"
+                )

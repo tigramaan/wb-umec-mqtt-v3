@@ -26,3 +26,13 @@ def test_snapshot_collects_physical_device_controls():
     control = modules[0].controls["Temperature"]
     assert control.value == 24.2
     assert control.readonly is True
+
+
+def test_service_devices_are_included_when_virtual_devices_are_disabled():
+    snapshot = WirenBoardSnapshot(ignored_devices=("umec_agent",), include_virtual_devices=False)
+    snapshot.update_topic("/devices/system/meta/driver", "virtual")
+    snapshot.update_topic("/devices/system/controls/Uptime/meta/readonly", "true")
+    snapshot.update_topic("/devices/system/controls/Uptime", "10")
+    snapshot.update_topic("/devices/umec_agent/controls/Status", "ok")
+
+    assert [device.id for device in snapshot.module_devices()] == ["system"]

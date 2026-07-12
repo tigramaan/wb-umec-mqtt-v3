@@ -1,7 +1,14 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
+
+from .protocol import validate_jsonrpc_id
+
+
+MAX_PAYLOAD_BYTES = 65536
+MAX_ENTRIES = 128
 
 
 class CommandError(ValueError):
@@ -12,91 +19,243 @@ class CommandError(ValueError):
 
 
 @dataclass(frozen=True)
+class P2dWrite:
+    module_id: str | None
+    code: str
+    value: str
+    kind: str
+
+
+@dataclass(frozen=True)
+class FirmwareTarget:
+    module_id: str | None
+    firmware: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class P2dAction:
-    writes: tuple[tuple[str, str], ...] = ()
+    request_id: int | None = None
+    writes: tuple[P2dWrite, ...] = ()
     ack_enabled: int | None = None
+    firmware: tuple[FirmwareTarget, ...] = ()
+
+
+@dataclass(frozen=True)
+class PlatformResponse:
+    response_id: int
+    result: dict[str, Any] | None = None
+    error: dict[str, Any] | None = None
+
+
+def parse_platform_payload(payload: bytes, *, ack_enabled: int) -> P2dAction | PlatformResponse:
+    if len(payload) > MAX_PAYLOAD_BYTES:
+        raise CommandError(-32600, "payload exceeds configured limit")
+    try:
+        text = payload.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise CommandError(-32700, "payload is not valid UTF-8") from exc
+    try:
+        message = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise CommandError(-32700, "Malformed JSON") from exc
+    if not isinstance(message, dict):
+        raise CommandError(-32600, "JSON-RPC message must be an object")
+    return parse_platform_message(message, ack_enabled=ack_enabled)
+
+
+def parse_platform_message(message: dict[str, Any], *, ack_enabled: int) -> P2dAction | PlatformResponse:
+    if message.get("jsonrpc") != "2.0":
+        raise CommandError(-32600, "Invalid JSON-RPC version")
+    has_method = "method" in message
+    has_result = "result" in message
+    has_error = "error" in message
+    if has_method and (has_result or has_error):
+        raise CommandError(-32600, "request cannot contain result or error")
+    if not has_method and (has_result or has_error):
+        return _parse_response(message)
+    if not has_method:
+        raise CommandError(-32600, "method is required")
+    request_id = _request_id(message, ack_enabled=ack_enabled)
+    method = message.get("method")
+    if method == "commands":
+        return _parse_commands(message.get("params"), request_id)
+    if method == "config":
+        return _parse_config(message.get("params"), request_id)
+    raise CommandError(-32601, "Method not found")
 
 
 def extract_p2d_action(message: dict[str, Any]) -> P2dAction:
-    if message.get("jsonrpc") != "2.0":
-        raise CommandError(-32600, "Invalid JSON-RPC version")
-    method = message.get("method")
-    if method not in ("commands", "config"):
-        raise CommandError(-32601, "Method not found")
-    params = message.get("params")
-    if not isinstance(params, dict):
-        raise CommandError(-32602, "params must be an object")
-
-    if method == "config":
-        return P2dAction(ack_enabled=_extract_ack_enabled(params))
-
-    writes: list[tuple[str, str]] = []
-    for entry in _iter_entries(params):
-        code = entry.get("code")
-        if not isinstance(code, str) or not code:
-            raise CommandError(-32602, "command entry code is required")
-        if "str" in entry:
-            writes.append((code, str(entry["str"])))
-        elif "number" in entry:
-            writes.append((code, str(entry["number"])))
-        elif "flag" in entry:
-            writes.append((code, "1" if bool(entry["flag"]) else "0"))
-        elif "args" in entry and isinstance(entry["args"], list):
-            writes.append((code, _args_to_value(entry["args"])))
-        else:
-            raise CommandError(-32602, "command value is required")
-    if not writes:
-        raise CommandError(-32602, "at least one command entry is required")
-    return P2dAction(writes=tuple(writes))
+    parsed = parse_platform_message(message, ack_enabled=0)
+    if isinstance(parsed, PlatformResponse):
+        raise CommandError(-32600, "response is not an action")
+    return parsed
 
 
 def extract_command_writes(message: dict[str, Any]) -> list[tuple[str, str]]:
-    return list(extract_p2d_action(message).writes)
+    return [(write.code, write.value) for write in extract_p2d_action(message).writes]
 
 
-def _iter_entries(params: dict[str, Any]) -> list[dict[str, Any]]:
-    entries: list[dict[str, Any]] = []
-    entries.extend(_entries_from_container(params))
-    device = params.get("device")
-    if isinstance(device, dict):
-        entries.extend(_entries_from_container(device))
-    modules = params.get("modules")
-    if isinstance(modules, list):
-        for module in modules:
-            if isinstance(module, dict):
-                entries.extend(_entries_from_container(module))
-    return entries
+def _parse_response(message: dict[str, Any]) -> PlatformResponse:
+    if "id" not in message:
+        raise CommandError(-32600, "response id is required")
+    try:
+        response_id = validate_jsonrpc_id(message["id"])
+    except ValueError as exc:
+        raise CommandError(-32600, str(exc)) from exc
+    if ("result" in message) == ("error" in message):
+        raise CommandError(-32600, "response must contain exactly one of result or error")
+    result = message.get("result")
+    error = message.get("error")
+    if result is not None and not isinstance(result, dict):
+        raise CommandError(-32600, "response result must be an object")
+    if error is not None and not isinstance(error, dict):
+        raise CommandError(-32600, "response error must be an object")
+    return PlatformResponse(response_id=response_id, result=result, error=error)
 
 
-def _entries_from_container(container: dict[str, Any]) -> list[dict[str, Any]]:
-    result: list[dict[str, Any]] = []
-    for key in ("parameters", "commands"):
-        raw = container.get(key)
-        if isinstance(raw, list):
-            result.extend(item for item in raw if isinstance(item, dict))
-    return result
-
-
-def _extract_ack_enabled(params: dict[str, Any]) -> int | None:
-    ack = params.get("ack")
-    if ack is None and isinstance(params.get("device"), dict):
-        ack = params["device"].get("ack")
-    if ack is None:
+def _request_id(message: dict[str, Any], *, ack_enabled: int) -> int | None:
+    if "id" not in message:
+        if ack_enabled:
+            raise CommandError(-32600, "id is required when ACK is enabled")
         return None
-    if not isinstance(ack, dict):
-        raise CommandError(-32602, "ack must be an object")
-    enabled = ack.get("enabled")
-    if enabled not in (0, 1):
-        raise CommandError(-32010, "Unsupported ACK mode")
-    return enabled
+    try:
+        return validate_jsonrpc_id(message["id"])
+    except ValueError as exc:
+        raise CommandError(-32600, str(exc)) from exc
 
 
-def _args_to_value(args: list[Any]) -> str:
+def _parse_commands(params: Any, request_id: int | None) -> P2dAction:
+    params = _params_object(params)
+    _timestamp(params)
+    if "device" in params:
+        raise CommandError(-32602, "params.device is not supported")
+    writes: list[P2dWrite] = []
+    seen: set[tuple[str | None, str, str]] = set()
+    _extend_command_entries(writes, seen, None, params)
+    modules = params.get("modules", [])
+    if modules is not None:
+        if not isinstance(modules, list):
+            raise CommandError(-32602, "modules must be an array")
+        for module in modules:
+            if not isinstance(module, dict):
+                raise CommandError(-32602, "module entry must be an object")
+            module_id = module.get("id")
+            if not isinstance(module_id, str) or not module_id:
+                raise CommandError(-32602, "module id is required")
+            _extend_command_entries(writes, seen, module_id, module)
+    if not writes:
+        raise CommandError(-32602, "at least one command entry is required")
+    if len(writes) > MAX_ENTRIES:
+        raise CommandError(-32602, "too many command entries")
+    return P2dAction(request_id=request_id, writes=tuple(writes))
+
+
+def _parse_config(params: Any, request_id: int | None) -> P2dAction:
+    params = _params_object(params)
+    _timestamp(params)
+    if "device" in params:
+        raise CommandError(-32602, "params.device is not supported")
+    ack_enabled = None
+    if "ack" in params:
+        ack = params["ack"]
+        if not isinstance(ack, dict):
+            raise CommandError(-32602, "ack must be an object")
+        enabled = ack.get("enabled")
+        if enabled not in (0, 1):
+            raise CommandError(-32010, "Unsupported mode")
+        ack_enabled = enabled
+    firmware: list[FirmwareTarget] = []
+    if "firmware" in params:
+        firmware.append(FirmwareTarget(module_id=None, firmware=_firmware(params["firmware"])))
+    modules = params.get("modules", [])
+    if modules is not None:
+        if not isinstance(modules, list):
+            raise CommandError(-32602, "modules must be an array")
+        for module in modules:
+            if not isinstance(module, dict):
+                raise CommandError(-32602, "module entry must be an object")
+            module_id = module.get("id")
+            if not isinstance(module_id, str) or not module_id:
+                raise CommandError(-32602, "module id is required")
+            if "firmware" not in module:
+                raise CommandError(-32602, "module firmware is required")
+            firmware.append(FirmwareTarget(module_id=module_id, firmware=_firmware(module["firmware"])))
+    if firmware:
+        raise CommandError(-32010, "Unsupported mode")
+    if ack_enabled is None:
+        raise CommandError(-32602, "config requires ack or firmware")
+    return P2dAction(request_id=request_id, ack_enabled=ack_enabled)
+
+
+def _params_object(params: Any) -> dict[str, Any]:
+    if not isinstance(params, dict):
+        raise CommandError(-32602, "params must be an object")
+    return params
+
+
+def _timestamp(params: dict[str, Any]) -> None:
+    value = params.get("timestamp")
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise CommandError(-32602, "timestamp is required")
+
+
+def _extend_command_entries(
+    writes: list[P2dWrite],
+    seen: set[tuple[str | None, str, str]],
+    module_id: str | None,
+    container: dict[str, Any],
+) -> None:
+    for key in ("parameters", "commands"):
+        raw = container.get(key, [])
+        if raw is None:
+            continue
+        if not isinstance(raw, list):
+            raise CommandError(-32602, f"{key} must be an array")
+        for entry in raw:
+            if not isinstance(entry, dict):
+                raise CommandError(-32602, f"{key} entry must be an object")
+            code = entry.get("code")
+            if not isinstance(code, str) or not code:
+                raise CommandError(-32602, "entry code is required")
+            duplicate_key = (module_id, key, code)
+            if duplicate_key in seen:
+                raise CommandError(-32602, "duplicate target entry")
+            seen.add(duplicate_key)
+            if key == "parameters":
+                if set(entry) != {"code", "str"} or not isinstance(entry.get("str"), str):
+                    raise CommandError(-32602, "parameter entries require only code and str")
+                writes.append(P2dWrite(module_id=module_id, code=code, value=entry["str"], kind="parameter"))
+            else:
+                writes.append(P2dWrite(module_id=module_id, code=code, value=_command_value(entry), kind="command"))
+
+
+def _command_value(entry: dict[str, Any]) -> str:
+    allowed = {"code", "args"}
+    if not set(entry).issubset(allowed):
+        raise CommandError(-32602, "command entries allow only code and args")
+    args = entry.get("args", [])
+    if args is None:
+        args = []
+    if not isinstance(args, list):
+        raise CommandError(-32602, "command args must be an array")
     if not args:
-        return ""
-    first = args[0]
-    if isinstance(first, dict) and "str" in first:
-        return str(first["str"])
-    if isinstance(first, bool):
-        return "1" if first else "0"
-    return str(first)
+        return "1"
+    if len(args) != 1:
+        raise CommandError(-32602, "unsupported command argument shape")
+    arg = args[0]
+    if not isinstance(arg, dict) or set(arg) != {"code", "str"}:
+        raise CommandError(-32602, "command arguments require code and str")
+    if not isinstance(arg["code"], str) or not isinstance(arg["str"], str):
+        raise CommandError(-32602, "command arguments require code and str")
+    return arg["str"]
+
+
+def _firmware(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise CommandError(-32602, "firmware must be an object")
+    url = raw.get("url")
+    if not isinstance(url, str) or not url:
+        raise CommandError(-32602, "firmware url is required")
+    if "hash" in raw and not isinstance(raw["hash"], str):
+        raise CommandError(-32602, "firmware hash must be a string")
+    return raw

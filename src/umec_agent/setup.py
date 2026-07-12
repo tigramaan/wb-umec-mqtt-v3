@@ -45,6 +45,11 @@ def main() -> None:
         "state_interval_sec": 30,
         "stale_after_sec": 120,
         "include_virtual_devices": False,
+        "ignored_devices": ["umec_agent"],
+        "service_devices": ["system", "network", "wbrules"],
+        "max_modules": 256,
+        "max_controls_per_module": 512,
+        "max_pending_requests": 128,
     }
     secret = {
         "platform": {
