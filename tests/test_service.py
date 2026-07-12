@@ -1,6 +1,7 @@
 import json
 from types import SimpleNamespace
 
+from umec_agent.commands import MAX_CODE_LENGTH, MAX_TARGET_ID_LENGTH, MAX_TEXT_LENGTH
 from umec_agent.config import AgentConfig, LocalMqttConfig, PlatformMqttConfig
 from umec_agent.service import UmecAgentService
 
@@ -213,6 +214,71 @@ def test_root_target_error_is_correlated_and_has_no_local_write():
         "id": 64,
         "error": {"code": -32602, "message": "unsupported root target: relay"},
     }
+
+
+def test_oversized_parameter_value_under_payload_limit_is_rejected_before_local_publish():
+    svc = service()
+    seed_relay(svc)
+
+    svc._on_platform_message(
+        None,
+        None,
+        msg(
+            {
+                "jsonrpc": "2.0",
+                "method": "commands",
+                "id": 65,
+                "params": {
+                    "timestamp": 1,
+                    "modules": [
+                        {
+                            "id": "dev-a",
+                            "parameters": [{"code": "relay", "str": "x" * (MAX_TEXT_LENGTH + 1)}],
+                        }
+                    ],
+                },
+            }
+        ),
+    )
+
+    assert svc.local_client.published == []
+    assert json.loads(svc.platform_client.published[-1][1]) == {
+        "jsonrpc": "2.0",
+        "id": 65,
+        "error": {"code": -32602, "message": "Invalid params"},
+    }
+
+
+def test_oversized_target_and_code_are_rejected_before_local_publish():
+    for request_id, module_id, code in [
+        (66, "d" * (MAX_TARGET_ID_LENGTH + 1), "relay"),
+        (67, "dev-a", "r" * (MAX_CODE_LENGTH + 1)),
+    ]:
+        svc = service()
+        seed_relay(svc)
+
+        svc._on_platform_message(
+            None,
+            None,
+            msg(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "commands",
+                    "id": request_id,
+                    "params": {
+                        "timestamp": 1,
+                        "modules": [{"id": module_id, "parameters": [{"code": code, "str": "1"}]}],
+                    },
+                }
+            ),
+        )
+
+        assert svc.local_client.published == []
+        assert json.loads(svc.platform_client.published[-1][1]) == {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "error": {"code": -32602, "message": "Invalid params"},
+        }
 
 
 def test_ack_disabled_processes_without_response_and_ack_config_state_changes():

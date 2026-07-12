@@ -9,6 +9,9 @@ from .protocol import validate_jsonrpc_id
 
 MAX_PAYLOAD_BYTES = 65536
 MAX_ENTRIES = 128
+MAX_TARGET_ID_LENGTH = 255
+MAX_CODE_LENGTH = 80
+MAX_TEXT_LENGTH = 2048
 
 
 class CommandError(ValueError):
@@ -164,7 +167,7 @@ def _parse_commands(params: Any, request_id: int | None, *, max_entries: int) ->
     _timestamp(params)
     writes: list[P2dWrite] = []
     seen: set[tuple[str | None, str, str]] = set()
-    _extend_command_entries(writes, seen, None, params)
+    _extend_command_entries(writes, seen, None, params, max_entries=max_entries)
     modules = params.get("modules", [])
     if modules is not None:
         if not isinstance(modules, list):
@@ -174,13 +177,11 @@ def _parse_commands(params: Any, request_id: int | None, *, max_entries: int) ->
             if not isinstance(module, dict):
                 raise CommandError(-32602, "module entry must be an object")
             _reject_unknown_keys(module, {"id", "parameters", "commands"})
-            module_id = module.get("id")
-            if not isinstance(module_id, str) or not module_id:
-                raise CommandError(-32602, "module id is required")
+            module_id = _target_id(module.get("id"))
             if module_id in module_ids:
                 raise CommandError(-32602, "duplicate module id")
             module_ids.add(module_id)
-            _extend_command_entries(writes, seen, module_id, module)
+            _extend_command_entries(writes, seen, module_id, module, max_entries=max_entries)
     if not writes:
         raise CommandError(-32602, "at least one command entry is required")
     if len(writes) > max_entries:
@@ -214,9 +215,7 @@ def _parse_config(params: Any, request_id: int | None) -> P2dAction:
             if not isinstance(module, dict):
                 raise CommandError(-32602, "module entry must be an object")
             _reject_unknown_keys(module, {"id", "firmware"})
-            module_id = module.get("id")
-            if not isinstance(module_id, str) or not module_id:
-                raise CommandError(-32602, "module id is required")
+            module_id = _target_id(module.get("id"))
             if module_id in module_ids:
                 raise CommandError(-32602, "duplicate module id")
             module_ids.add(module_id)
@@ -253,6 +252,8 @@ def _extend_command_entries(
     seen: set[tuple[str | None, str, str]],
     module_id: str | None,
     container: dict[str, Any],
+    *,
+    max_entries: int,
 ) -> None:
     for key in ("parameters", "commands"):
         raw = container.get(key, [])
@@ -263,32 +264,32 @@ def _extend_command_entries(
         for entry in raw:
             if not isinstance(entry, dict):
                 raise CommandError(-32602, f"{key} entry must be an object")
-            code = entry.get("code")
-            if not isinstance(code, str) or not code:
-                raise CommandError(-32602, "entry code is required")
+            code = _code(entry.get("code"))
             duplicate_key = (module_id, key, code)
             if duplicate_key in seen:
                 raise CommandError(-32602, "duplicate target entry")
             seen.add(duplicate_key)
             if key == "parameters":
-                if set(entry) != {"code", "str"} or not isinstance(entry.get("str"), str):
+                if set(entry) != {"code", "str"}:
                     raise CommandError(-32602, "parameter entries require only code and str")
-                writes.append(P2dWrite(module_id=module_id, code=code, value=entry["str"], kind="parameter"))
+                writes.append(P2dWrite(module_id=module_id, code=code, value=_text(entry.get("str")), kind="parameter"))
             else:
-                writes.append(_command_write(entry, module_id=module_id, code=code))
+                writes.append(_command_write(entry, module_id=module_id, code=code, max_entries=max_entries))
 
 
-def _command_args(args: list[Any]) -> tuple[CommandArg, ...]:
+def _command_args(args: list[Any], *, max_entries: int) -> tuple[CommandArg, ...]:
+    if len(args) > max_entries:
+        raise CommandError(-32602, "too many command arguments")
     result: list[CommandArg] = []
     seen: set[str] = set()
     for arg in args:
         if not isinstance(arg, dict):
             raise CommandError(-32602, "command arguments require code and str")
         _reject_unknown_keys(arg, {"code", "str"})
-        code = arg.get("code")
-        value = arg.get("str")
-        if not isinstance(code, str) or not code or not isinstance(value, str):
+        if "code" not in arg or "str" not in arg:
             raise CommandError(-32602, "command arguments require code and str")
+        code = _code(arg.get("code"))
+        value = _text(arg.get("str"))
         if code in seen:
             raise CommandError(-32602, "duplicate command argument")
         seen.add(code)
@@ -296,7 +297,7 @@ def _command_args(args: list[Any]) -> tuple[CommandArg, ...]:
     return tuple(result)
 
 
-def _command_write(entry: dict[str, Any], *, module_id: str | None, code: str) -> P2dWrite:
+def _command_write(entry: dict[str, Any], *, module_id: str | None, code: str, max_entries: int) -> P2dWrite:
     allowed = {"code", "args"}
     if not set(entry).issubset(allowed):
         raise CommandError(-32602, "command entries allow only code and args")
@@ -305,7 +306,7 @@ def _command_write(entry: dict[str, Any], *, module_id: str | None, code: str) -
         args = []
     if not isinstance(args, list):
         raise CommandError(-32602, "command args must be an array")
-    parsed_args = _command_args(args)
+    parsed_args = _command_args(args, max_entries=max_entries)
     value = "1" if not parsed_args else (parsed_args[0].value if len(parsed_args) == 1 else "")
     return P2dWrite(module_id=module_id, code=code, value=value, kind="command", args=parsed_args)
 
@@ -314,9 +315,25 @@ def _firmware(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise CommandError(-32602, "firmware must be an object")
     _reject_unknown_keys(raw, {"url", "hash"})
-    url = raw.get("url")
-    if not isinstance(url, str) or not url:
-        raise CommandError(-32602, "firmware url is required")
-    if "hash" in raw and not isinstance(raw["hash"], str):
-        raise CommandError(-32602, "firmware hash must be a string")
-    return raw
+    firmware = {"url": _text(raw.get("url"))}
+    if "hash" in raw:
+        firmware["hash"] = _text(raw["hash"])
+    return firmware
+
+
+def _bounded_string(value: Any, *, max_length: int) -> str:
+    if not isinstance(value, str) or not value or len(value) > max_length:
+        raise CommandError(-32602, "Invalid params")
+    return value
+
+
+def _target_id(value: Any) -> str:
+    return _bounded_string(value, max_length=MAX_TARGET_ID_LENGTH)
+
+
+def _code(value: Any) -> str:
+    return _bounded_string(value, max_length=MAX_CODE_LENGTH)
+
+
+def _text(value: Any) -> str:
+    return _bounded_string(value, max_length=MAX_TEXT_LENGTH)

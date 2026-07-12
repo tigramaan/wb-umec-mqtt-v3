@@ -2,7 +2,17 @@ import json
 
 import pytest
 
-from umec_agent.commands import CommandError, PlatformResponse, extract_p2d_action, parse_platform_payload
+from umec_agent.commands import (
+    MAX_CODE_LENGTH,
+    MAX_ENTRIES,
+    MAX_TARGET_ID_LENGTH,
+    MAX_TEXT_LENGTH,
+    CommandError,
+    PlatformResponse,
+    extract_p2d_action,
+    parse_platform_message,
+    parse_platform_payload,
+)
 
 
 def test_accepts_pdf_top_level_commands_with_typed_targets():
@@ -155,3 +165,167 @@ def test_responses_are_classified_and_invalid_payloads_rejected():
     assert parse_err.value.code == -32700
     with pytest.raises(CommandError):
         parse_platform_payload("{}".encode("utf-16"), ack_enabled=1)
+
+
+def test_p2d_command_field_boundaries_are_enforced_before_write_construction():
+    module_id = "m" * MAX_TARGET_ID_LENGTH
+    code = "c" * MAX_CODE_LENGTH
+    value = "v" * MAX_TEXT_LENGTH
+    arg_code = "a" * MAX_CODE_LENGTH
+    arg_value = "b" * MAX_TEXT_LENGTH
+
+    action = extract_p2d_action(
+        {
+            "jsonrpc": "2.0",
+            "method": "commands",
+            "id": 70,
+            "params": {
+                "timestamp": 1,
+                "modules": [
+                    {
+                        "id": module_id,
+                        "parameters": [{"code": code, "str": value}],
+                        "commands": [{"code": code[::-1], "args": [{"code": arg_code, "str": arg_value}]}],
+                    }
+                ],
+            },
+        }
+    )
+
+    parameter, command = action.writes
+    assert parameter.module_id == module_id
+    assert parameter.code == code
+    assert parameter.value == value
+    assert command.code == code[::-1]
+    assert command.args[0].code == arg_code
+    assert command.args[0].value == arg_value
+
+    cases = [
+        ("module id", {"id": "m" * (MAX_TARGET_ID_LENGTH + 1), "parameters": [{"code": "p", "str": "1"}]}),
+        ("parameter code", {"id": "m", "parameters": [{"code": "p" * (MAX_CODE_LENGTH + 1), "str": "1"}]}),
+        ("parameter value", {"id": "m", "parameters": [{"code": "p", "str": "v" * (MAX_TEXT_LENGTH + 1)}]}),
+        ("command code", {"id": "m", "commands": [{"code": "c" * (MAX_CODE_LENGTH + 1), "args": []}]}),
+        (
+            "argument code",
+            {"id": "m", "commands": [{"code": "c", "args": [{"code": "a" * (MAX_CODE_LENGTH + 1), "str": "1"}]}]},
+        ),
+        (
+            "argument value",
+            {"id": "m", "commands": [{"code": "c", "args": [{"code": "a", "str": "v" * (MAX_TEXT_LENGTH + 1)}]}]},
+        ),
+    ]
+    for _field, module in cases:
+        with pytest.raises(CommandError) as err:
+            extract_p2d_action(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "commands",
+                    "id": 71,
+                    "params": {"timestamp": 1, "modules": [module]},
+                }
+            )
+        assert err.value.code == -32602
+        assert err.value.message == "Invalid params"
+        assert err.value.request_id == 71
+
+
+def test_firmware_field_boundaries_are_validated_before_unsupported_mode():
+    boundary_firmware = {
+        "url": "u" * MAX_TEXT_LENGTH,
+        "hash": "h" * MAX_TEXT_LENGTH,
+    }
+    with pytest.raises(CommandError) as unsupported:
+        parse_platform_message(
+            {
+                "jsonrpc": "2.0",
+                "method": "config",
+                "id": 72,
+                "params": {"timestamp": 1, "firmware": boundary_firmware},
+            },
+            ack_enabled=1,
+        )
+    assert unsupported.value.code == -32010
+    assert unsupported.value.request_id == 72
+
+    cases = [
+        {"firmware": {"url": "u" * (MAX_TEXT_LENGTH + 1)}},
+        {"firmware": {"url": "u", "hash": "h" * (MAX_TEXT_LENGTH + 1)}},
+        {"modules": [{"id": "m" * (MAX_TARGET_ID_LENGTH + 1), "firmware": {"url": "u"}}]},
+        {"modules": [{"id": "m", "firmware": {"url": "u" * (MAX_TEXT_LENGTH + 1)}}]},
+        {"modules": [{"id": "m", "firmware": {"url": "u", "hash": "h" * (MAX_TEXT_LENGTH + 1)}}]},
+    ]
+    for params in cases:
+        with pytest.raises(CommandError) as err:
+            parse_platform_message(
+                {"jsonrpc": "2.0", "method": "config", "id": 73, "params": {"timestamp": 1, **params}},
+                ack_enabled=1,
+            )
+        assert err.value.code == -32602
+        assert err.value.message == "Invalid params"
+        assert err.value.request_id == 73
+
+
+def test_command_and_argument_counts_share_configured_entry_limit():
+    commands = [{"code": f"c{i}", "args": []} for i in range(MAX_ENTRIES)]
+    action = parse_platform_message(
+        {
+            "jsonrpc": "2.0",
+            "method": "commands",
+            "id": 74,
+            "params": {"timestamp": 1, "modules": [{"id": "m", "commands": commands}]},
+        },
+        ack_enabled=1,
+        max_entries=MAX_ENTRIES,
+    )
+    assert len(action.writes) == MAX_ENTRIES
+
+    with pytest.raises(CommandError) as command_count:
+        parse_platform_message(
+            {
+                "jsonrpc": "2.0",
+                "method": "commands",
+                "id": 75,
+                "params": {"timestamp": 1, "modules": [{"id": "m", "commands": [*commands, {"code": "over", "args": []}]}]},
+            },
+            ack_enabled=1,
+            max_entries=MAX_ENTRIES,
+        )
+    assert command_count.value.code == -32602
+    assert command_count.value.message == "too many command entries"
+    assert command_count.value.request_id == 75
+
+    args = [{"code": f"a{i}", "str": "1"} for i in range(MAX_ENTRIES)]
+    action = parse_platform_message(
+        {
+            "jsonrpc": "2.0",
+            "method": "commands",
+            "id": 76,
+            "params": {"timestamp": 1, "modules": [{"id": "m", "commands": [{"code": "set", "args": args}]}]},
+        },
+        ack_enabled=1,
+        max_entries=MAX_ENTRIES,
+    )
+    assert len(action.writes[0].args) == MAX_ENTRIES
+
+    with pytest.raises(CommandError) as arg_count:
+        parse_platform_message(
+            {
+                "jsonrpc": "2.0",
+                "method": "commands",
+                "id": 77,
+                "params": {
+                    "timestamp": 1,
+                    "modules": [
+                        {
+                            "id": "m",
+                            "commands": [{"code": "set", "args": [*args, {"code": "over", "str": "1"}]}],
+                        }
+                    ],
+                },
+            },
+            ack_enabled=1,
+            max_entries=MAX_ENTRIES,
+        )
+    assert arg_count.value.code == -32602
+    assert arg_count.value.message == "too many command arguments"
+    assert arg_count.value.request_id == 77
