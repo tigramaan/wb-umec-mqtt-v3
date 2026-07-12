@@ -21,12 +21,23 @@ OpenRemote, PostgreSQL, SSH, USB, or service restarts.
 - Config updates reject unknown fields, enforce bounded JSON request bodies and
   content type, and validate the complete merged public+secret result by
   constructing an `AgentConfig` before any write.
-- Public config and secret config are written through one two-path transaction:
-  both target-directory temp files use unpredictable private names, correct
-  modes, flush+`fsync`, then replace. If either replace raises while the process
-  is still running, both files are rolled back to prior bytes/modes and prior
-  absence is restored. This is deterministic runtime rollback for two POSIX
-  paths, not crash atomicity across both files.
+- Public config and secret config are written as one crash-consistent
+  generation selected by an atomic pointer manifest. New public and secret JSON
+  are staged under the common config parent using private random temp files,
+  written with a complete-write loop, assigned exact modes (`0644` and `0600`),
+  file-`fsync`ed, atomically placed under safe generation names, and followed by
+  a generation-directory `fsync`. Only after both generation files are durable
+  does the store write+`fsync` a small current-generation manifest, atomically
+  replace the pointer, and `fsync` the config directory. That pointer replace is
+  the commit point.
+- Readers validate the pointer generation and load public+secret files only
+  from that same generation. The legacy direct file pair is accepted only when
+  no pointer exists, as one-time migration input. Once a pointer exists, unsafe
+  or corrupt pointers and missing generation data fail closed and never fall
+  back to direct files. Failures before pointer replacement preserve the
+  previously active pair; failures after pointer replacement expose the new
+  complete pair. Commit and cleanup errors are reported, and inactive generation
+  pruning is bounded without deleting the active generation.
 - Empty credential fields preserve existing secrets. Explicit removal uses
   `remove_*` booleans.
 - If the WebUI is enabled, a non-empty bounded bearer token is mandatory.

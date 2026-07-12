@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import json
-import os
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,6 +10,7 @@ from .config import (
     public_config_payload,
     secret_config_payload,
 )
+from .config_pair_store import write_config_pair
 
 
 PUBLIC_TOP_LEVEL = {
@@ -87,137 +85,6 @@ def apply_config_update(
             replace_file=replace_file,
         )
     return ConfigUpdateResult(config=updated, restart_required=restart_required)
-
-
-def write_config_pair(
-    public_path: Path,
-    public_payload: dict[str, Any],
-    public_mode: int,
-    secret_path: Path,
-    secret_payload: dict[str, Any],
-    secret_mode: int,
-    *,
-    replace_file: Any | None = None,
-) -> None:
-    replace = replace_file or os.replace
-    targets = [
-        _Target(path=public_path, payload=public_payload, mode=public_mode),
-        _Target(path=secret_path, payload=secret_payload, mode=secret_mode),
-    ]
-    for target in targets:
-        target.path.parent.mkdir(parents=True, exist_ok=True)
-        target.previous = _read_existing(target.path)
-        target.temp_path = _stage_json(target.path, target.payload, target.mode)
-
-    committed: list[_Target] = []
-    try:
-        for target in targets:
-            replace(target.temp_path, target.path)
-            committed.append(target)
-            _fsync_dir(target.path.parent)
-    except Exception:
-        _rollback_targets(targets, committed, replace)
-        raise
-    finally:
-        for target in targets:
-            if target.temp_path is not None:
-                _unlink_missing_ok(target.temp_path)
-
-
-@dataclass
-class _Existing:
-    present: bool
-    data: bytes = b""
-    mode: int = 0
-
-
-@dataclass
-class _Target:
-    path: Path
-    payload: dict[str, Any]
-    mode: int
-    previous: _Existing | None = None
-    temp_path: Path | None = None
-
-
-def _read_existing(path: Path) -> _Existing:
-    try:
-        st = path.stat()
-    except FileNotFoundError:
-        return _Existing(False)
-    return _Existing(True, path.read_bytes(), st.st_mode & 0o777)
-
-
-def _stage_json(path: Path, payload: dict[str, Any], mode: int) -> Path:
-    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    temp_path = Path(name)
-    try:
-        os.fchmod(fd, mode)
-        data = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-        os.write(fd, data)
-        os.fsync(fd)
-    except Exception:
-        os.close(fd)
-        _unlink_missing_ok(temp_path)
-        raise
-    else:
-        os.close(fd)
-    return temp_path
-
-
-def _rollback_targets(targets: list[_Target], committed: list[_Target], replace: Any) -> None:
-    for target in reversed(committed):
-        previous = target.previous
-        if previous is None:
-            continue
-        try:
-            if previous.present:
-                restore = _stage_bytes(target.path, previous.data, previous.mode)
-                try:
-                    replace(restore, target.path)
-                finally:
-                    _unlink_missing_ok(restore)
-            else:
-                _unlink_missing_ok(target.path)
-            _fsync_dir(target.path.parent)
-        except Exception:
-            pass
-
-
-def _stage_bytes(path: Path, data: bytes, mode: int) -> Path:
-    fd, name = tempfile.mkstemp(prefix=f".{path.name}.rollback.", suffix=".tmp", dir=path.parent)
-    temp_path = Path(name)
-    try:
-        os.fchmod(fd, mode)
-        os.write(fd, data)
-        os.fsync(fd)
-    except Exception:
-        os.close(fd)
-        _unlink_missing_ok(temp_path)
-        raise
-    else:
-        os.close(fd)
-    return temp_path
-
-
-def _fsync_dir(path: Path) -> None:
-    try:
-        fd = os.open(path, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(fd)
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
-
-
-def _unlink_missing_ok(path: Path) -> None:
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        pass
 
 
 def _apply_public_patch(target: dict[str, Any], patch: dict[str, Any]) -> None:

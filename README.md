@@ -55,8 +55,10 @@ fallback behavior.
 
 ## Configuration
 
-Public config lives in `/etc/umec/umec-agent.json`; secrets live in
-`/etc/umec/umec-agent.secret.json` with mode `0600`.
+Public config is addressed as `/etc/umec/umec-agent.json`; secrets are
+addressed as `/etc/umec/umec-agent.secret.json` with mode `0600`. New writes
+are stored as crash-consistent generations under `/etc/umec` and selected by a
+single atomic current-generation pointer.
 
 By default the agent includes physical devices and controller service devices
 `system`, `network`, and `wbrules` even when general virtual-device inclusion is
@@ -106,12 +108,21 @@ command identity, and publish intervals keep using the already loaded runtime
 config until the process is restarted and reloads the files.
 
 Config saves validate the complete public+secret result before writing. The
-agent stages both files as private unpredictable temp files in their target
-directories, flushes and `fsync`s them, then replaces both paths. If either
-replace fails while the process is still running, it rolls both paths back to
-their prior bytes and modes, including restoring previously absent files as
-absent. This is a deterministic runtime rollback boundary for two POSIX paths;
-it is not claimed to be crash-atomic across both files.
+store writes the public and secret JSON for a new generation as private random
+temp files below `/etc/umec/.umec-agent.json.generations/`, loops until every
+byte is written, applies exact modes (`0644` public, `0600` secret), flushes and
+`fsync`s both files, atomically places them at safe generation names, and
+`fsync`s the generation directory. Only after both files are durable does it
+write and `fsync` a small `/etc/umec/.umec-agent.json.current` manifest and
+atomically replace that pointer, followed by an `/etc/umec` directory `fsync`.
+The pointer replacement is the only commit point: a failure before it leaves the
+previous active public+secret pair readable; a failure after it exposes the new
+complete pair. Readers always load both files from the same validated pointer
+generation. If no pointer exists, the old direct two-file layout is accepted
+only as one-time storage migration input. Once a pointer exists, corrupt or
+unsafe pointers and missing generation files fail closed and never fall back to
+direct files. Old inactive generations are pruned before writes with a bounded
+retention policy; cleanup and commit errors are reported.
 
 The HTTP server uses a bounded request pool of 8 daemon request threads, a
 backlog of 16, and a 2 second per-connection/read timeout. `start()` and

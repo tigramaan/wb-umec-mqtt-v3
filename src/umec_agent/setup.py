@@ -104,11 +104,10 @@ def main(argv: list[str] | None = None) -> None:
         secret,
         0o600,
     )
-    print(f"Wrote {CONFIG_PATH}")
-    print(f"Wrote {SECRET_PATH}")
+    print(f"Wrote config store for {CONFIG_PATH}")
+    print(f"Wrote secret store for {SECRET_PATH}")
     if generated_web_token:
-        print(f"Generated WebUI bearer token stored in {SECRET_PATH}")
-        print(f"Retrieve it with: sudo jq -r '.web.token' {SECRET_PATH}")
+        print(f"Generated WebUI bearer token stored in the secret generation for {SECRET_PATH}")
     print("Run: systemctl restart umec-agent")
 
 

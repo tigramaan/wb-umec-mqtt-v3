@@ -6,6 +6,7 @@ import urllib.error
 import urllib.request
 
 from umec_agent.config import AgentConfig, LocalMqttConfig, PlatformMqttConfig, WebUiConfig
+from umec_agent.config_pair_store import load_config_pair
 from umec_agent.http import UmecHttpServer
 
 
@@ -135,7 +136,8 @@ def test_http_put_guards_and_config_write(tmp_path):
         assert status == 200
         assert payload["restartRequired"] is True
         assert payload["config"]["platform"]["host"] == "iot2.umec.space"
-        assert "platform-secret" in (tmp_path / "secret.json").read_text(encoding="utf-8")
+        _public_payload, secret_payload = load_config_pair(tmp_path / "config.json", tmp_path / "secret.json")
+        assert secret_payload["platform"]["password"] == "platform-secret"
 
         status, _headers, payload = json_request(
             server,
@@ -144,7 +146,8 @@ def test_http_put_guards_and_config_write(tmp_path):
             body={"credentials": {"platform": {"remove_password": True}}},
         )
         assert status == 200
-        assert json.loads((tmp_path / "secret.json").read_text(encoding="utf-8"))["platform"]["password"] is None
+        _public_payload, secret_payload = load_config_pair(tmp_path / "config.json", tmp_path / "secret.json")
+        assert secret_payload["platform"]["password"] is None
 
         status, _headers, payload = json_request(server, "/api/v3/config", method="POST", body={})
         assert status == 405

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from .config_pair_store import load_config_pair
 
 
 DEFAULT_CONFIG_PATH = Path("/etc/umec/umec-agent.json")
@@ -144,7 +145,8 @@ def load_config(
     config_path: Path = DEFAULT_CONFIG_PATH,
     secret_path: Path = DEFAULT_SECRET_PATH,
 ) -> AgentConfig:
-    return load_config_from_raw(_read_json(config_path), _read_json(secret_path))
+    public, secret = load_config_pair(config_path, secret_path)
+    return load_config_from_raw(public, secret)
 
 
 def load_config_from_raw(public: dict[str, Any], secret: dict[str, Any] | None = None) -> AgentConfig:
@@ -277,6 +279,8 @@ def secret_config_payload(config: AgentConfig) -> dict[str, Any]:
 
 
 def write_json_atomic(path: Path, payload: dict[str, Any], mode: int) -> None:
+    import os
+
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.tmp")
     with tmp.open("w", encoding="utf-8") as fh:

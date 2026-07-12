@@ -5,6 +5,8 @@ import os
 import pytest
 
 from umec_agent import setup
+import umec_agent.config_pair_store as pair_store
+from umec_agent.config_pair_store import load_config_pair
 
 
 def _paths(tmp_path, monkeypatch):
@@ -40,8 +42,7 @@ def test_setup_reads_password_stdin_and_writes_expected_modes(tmp_path, monkeypa
 
     setup.main([*_base_args(), "--password-stdin"])
 
-    public = json.loads(config_path.read_text(encoding="utf-8"))
-    secret = json.loads(secret_path.read_text(encoding="utf-8"))
+    public, secret = load_config_pair(config_path, secret_path)
     assert public["ignored_devices"] == []
     assert "password" not in json.dumps(public)
     assert "token" not in json.dumps(public)
@@ -49,8 +50,10 @@ def test_setup_reads_password_stdin_and_writes_expected_modes(tmp_path, monkeypa
     assert secret["platform"]["password"] == "secret-token"
     assert isinstance(secret["web"]["token"], str)
     assert secret["web"]["token"]
-    assert oct(config_path.stat().st_mode & 0o777) == "0o644"
-    assert oct(secret_path.stat().st_mode & 0o777) == "0o600"
+    generation = json.loads(pair_store._pointer_path(config_path.parent, config_path).read_text(encoding="utf-8"))["generation"]
+    public_generation, secret_generation = pair_store._generation_paths(config_path.parent, config_path, generation)
+    assert oct(public_generation.stat().st_mode & 0o777) == "0o644"
+    assert oct(secret_generation.stat().st_mode & 0o777) == "0o600"
 
 
 def test_setup_generated_web_token_is_not_printed(tmp_path, monkeypatch, capsys):
@@ -62,7 +65,7 @@ def test_setup_generated_web_token_is_not_printed(tmp_path, monkeypatch, capsys)
     output = capsys.readouterr().out
     assert "generated-secret-token" not in output
     assert str(secret_path) in output
-    secret = json.loads(secret_path.read_text(encoding="utf-8"))
+    _public, secret = load_config_pair(_config_path, secret_path)
     assert secret["web"]["token"] == "generated-secret-token"
 
 
@@ -96,7 +99,7 @@ def test_setup_reads_permission_checked_password_file(tmp_path, monkeypatch):
 
     setup.main([*_base_args(), "--password-file", str(password_file)])
 
-    secret = json.loads(secret_path.read_text(encoding="utf-8"))
+    _public, secret = load_config_pair(_config_path, secret_path)
     assert secret["platform"]["password"] == "file-secret"
 
 
@@ -108,7 +111,7 @@ def test_setup_reads_permission_checked_web_token_file(tmp_path, monkeypatch):
 
     setup.main([*_base_args(), "--web-token-file", str(token_file)])
 
-    secret = json.loads(secret_path.read_text(encoding="utf-8"))
+    _public, secret = load_config_pair(_config_path, secret_path)
     assert secret["web"]["token"] == "web-secret"
 
 
