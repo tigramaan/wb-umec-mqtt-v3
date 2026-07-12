@@ -175,10 +175,13 @@ class UmecAgentService:
 
     def _on_platform_connect(self, client: mqtt.Client, _userdata: Any, _flags: dict[str, Any], rc: int) -> None:
         with self.lock:
+            was_connected = self.state.platform_connected
             self.state.platform_connected = rc == 0
             self.state.platform_status = "connected" if rc == 0 else "disconnected"
         if rc != 0:
             self._record_error(f"platform MQTT connect failed rc={rc}")
+            return
+        if was_connected:
             return
         client.subscribe(self.config.p2d_topic, qos=1)
         with self.lock:
