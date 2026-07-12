@@ -175,6 +175,8 @@ class UmecAgentService:
             message = json.loads(msg.payload.decode("utf-8"))
             if not isinstance(message, dict):
                 raise CommandError(-32600, "JSON-RPC message must be an object")
+            if "method" not in message and ("result" in message or "error" in message):
+                return
             action = extract_p2d_action(message)
             if action.ack_enabled is not None:
                 self.state.ack_enabled = action.ack_enabled

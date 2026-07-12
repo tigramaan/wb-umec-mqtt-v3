@@ -73,6 +73,10 @@ def _tar_gz(root: Path, arc_prefix: str) -> bytes:
             info.uname = "root"
             info.gname = "root"
             info.mtime = int(os.environ.get("SOURCE_DATE_EPOCH", str(int(time.time()))))
+            if arcname in ("usr/bin/umec-agent", "usr/bin/umec-agent-setup"):
+                info.mode = 0o755
+            elif arcname in ("postinst", "prerm", "postrm"):
+                info.mode = 0o755
             if path.is_file():
                 with path.open("rb") as fh:
                     tar.addfile(info, fh)
