@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 from umec_agent.commands import CommandError, MAX_CODE_LENGTH, MAX_TARGET_ID_LENGTH, MAX_TEXT_LENGTH
 from umec_agent.config import AgentConfig, LocalMqttConfig, PlatformMqttConfig, WebUiConfig
+import umec_agent.service as service_module
 from umec_agent.service import UmecAgentService
 
 
@@ -72,6 +73,95 @@ def test_service_uses_supported_paho_callback_api():
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
         UmecAgentService(config())
+
+
+class FakePahoClient:
+    created = []
+
+    def __init__(self, *args, **kwargs):
+        self.args = args
+        self.kwargs = kwargs
+        self.published = []
+        self.subscriptions = []
+        type(self).created.append(self)
+
+    def publish(self, topic, payload=None, qos=0, retain=False):
+        self.published.append((topic, payload, qos, retain))
+        return FakePublishInfo()
+
+    def subscribe(self, topic, qos=0):
+        self.subscriptions.append((topic, qos))
+        return (0, 1)
+
+
+class FakePahoV1:
+    MQTT_ERR_SUCCESS = 0
+    MQTT_ERR_NO_CONN = 4
+    Client = FakePahoClient
+
+
+class FakeCallbackAPIVersion:
+    VERSION2 = object()
+
+
+class FakePahoV2(FakePahoV1):
+    CallbackAPIVersion = FakeCallbackAPIVersion
+
+
+def test_service_constructs_paho_v2_clients_without_deprecation_path(monkeypatch):
+    FakePahoClient.created = []
+    monkeypatch.setattr(service_module, "mqtt", FakePahoV2)
+
+    UmecAgentService(config())
+
+    assert len(FakePahoClient.created) == 2
+    assert [client.kwargs["client_id"] for client in FakePahoClient.created] == [
+        "umec-local-wb-aw4otjo3-v3",
+        "wb-aw4otjo3-v3",
+    ]
+    assert all(client.kwargs["callback_api_version"] is FakeCallbackAPIVersion.VERSION2 for client in FakePahoClient.created)
+
+
+def test_service_constructs_and_handles_callbacks_with_paho_v1_shape(monkeypatch):
+    FakePahoClient.created = []
+    monkeypatch.setattr(service_module, "mqtt", FakePahoV1)
+    svc = UmecAgentService(config())
+
+    assert len(FakePahoClient.created) == 2
+    assert all(client.kwargs.keys() == {"client_id"} for client in FakePahoClient.created)
+
+    svc.local_client.on_connect(svc.local_client, None, {}, 0)
+    assert svc.state.local_connected is True
+    assert svc.local_client.subscriptions == [("/devices/+/controls/#", 0), ("/devices/+/meta/#", 0)]
+
+    svc.platform_client.on_connect(svc.platform_client, None, {}, 0)
+    assert svc.state.platform_connected is True
+    assert svc.platform_client.subscriptions == [("tenant-a/wb-aw4otjo3-v3/p2d", 1)]
+    assert [json.loads(item[1])["method"] for item in svc.platform_client.published] == ["inventory", "state"]
+
+    svc.local_client.on_disconnect(svc.local_client, None, 1)
+    svc.platform_client.on_disconnect(svc.platform_client, None, 1)
+    assert svc.state.local_connected is False
+    assert svc.state.platform_connected is False
+    assert "platform MQTT disconnected rc=1" in svc.state.last_error
+
+
+def test_service_handles_callbacks_with_paho_v2_shape(monkeypatch):
+    FakePahoClient.created = []
+    monkeypatch.setattr(service_module, "mqtt", FakePahoV2)
+    svc = UmecAgentService(config())
+
+    svc.local_client.on_connect(svc.local_client, None, {}, SimpleNamespace(value=0), None)
+    assert svc.state.local_connected is True
+
+    svc.platform_client.on_connect(svc.platform_client, None, {}, SimpleNamespace(value=0), None)
+    assert svc.state.platform_connected is True
+    assert svc.platform_client.subscriptions == [("tenant-a/wb-aw4otjo3-v3/p2d", 1)]
+
+    svc.local_client.on_disconnect(svc.local_client, None, {}, SimpleNamespace(value=0), None)
+    svc.platform_client.on_disconnect(svc.platform_client, None, {}, SimpleNamespace(value=0), None)
+    assert svc.state.local_connected is False
+    assert svc.state.platform_connected is False
 
 
 def msg(payload):

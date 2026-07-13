@@ -96,7 +96,8 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in data_members)
     control_text = _control_text(members["control.tar.gz"])
     assert "Version: 0.1.0" in control_text
-    assert "python3-paho-mqtt" in control_text
+    assert "python3-paho-mqtt (>= 1.6)" in control_text
+    assert "python3-paho-mqtt (>= 2.0)" not in control_text
 
 
 def test_debian_package_excludes_removed_control_surface(tmp_path):

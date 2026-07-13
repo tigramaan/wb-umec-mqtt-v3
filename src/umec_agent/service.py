@@ -78,14 +78,8 @@ class UmecAgentService:
         self.ids = MessageIds(int(time.time()))
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
-        self.local_client = mqtt.Client(
-            callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
-            client_id=f"umec-local-{config.platform.device_id}",
-        )
-        self.platform_client = mqtt.Client(
-            callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
-            client_id=config.platform.device_id,
-        )
+        self.local_client = self._create_mqtt_client(f"umec-local-{config.platform.device_id}")
+        self.platform_client = self._create_mqtt_client(config.platform.device_id)
         self._configure_clients()
         self.http_server = UmecHttpServer(
             config=config,
@@ -147,13 +141,19 @@ class UmecAgentService:
         self.local_client.connect_async(self.config.local_mqtt.host, self.config.local_mqtt.port, keepalive=30)
         self.platform_client.connect_async(self.config.platform.host, self.config.platform.port, keepalive=60)
 
+    def _create_mqtt_client(self, client_id: str) -> mqtt.Client:
+        callback_api_version = getattr(getattr(mqtt, "CallbackAPIVersion", None), "VERSION2", None)
+        if callback_api_version is None:
+            return mqtt.Client(client_id=client_id)
+        return mqtt.Client(callback_api_version=callback_api_version, client_id=client_id)
+
     def _on_local_connect(
         self,
         client: mqtt.Client,
         _userdata: Any,
-        _flags: mqtt.ConnectFlags,
+        _flags: Any,
         reason_code: mqtt.ReasonCode,
-        _properties: mqtt.Properties | None,
+        _properties: Any = None,
     ) -> None:
         rc = self._mqtt_reason_code_value(reason_code)
         with self.lock:
@@ -170,10 +170,9 @@ class UmecAgentService:
         self,
         _client: mqtt.Client,
         _userdata: Any,
-        _disconnect_flags: mqtt.DisconnectFlags,
-        reason_code: mqtt.ReasonCode,
-        _properties: mqtt.Properties | None,
+        *args: Any,
     ) -> None:
+        reason_code = args[0] if len(args) == 1 else args[1]
         rc = self._mqtt_reason_code_value(reason_code)
         with self.lock:
             self.state.local_connected = False
@@ -199,9 +198,9 @@ class UmecAgentService:
         self,
         client: mqtt.Client,
         _userdata: Any,
-        _flags: mqtt.ConnectFlags,
+        _flags: Any,
         reason_code: mqtt.ReasonCode,
-        _properties: mqtt.Properties | None,
+        _properties: Any = None,
     ) -> None:
         rc = self._mqtt_reason_code_value(reason_code)
         with self.lock:
@@ -223,10 +222,9 @@ class UmecAgentService:
         self,
         _client: mqtt.Client,
         _userdata: Any,
-        _disconnect_flags: mqtt.DisconnectFlags,
-        reason_code: mqtt.ReasonCode,
-        _properties: mqtt.Properties | None,
+        *args: Any,
     ) -> None:
+        reason_code = args[0] if len(args) == 1 else args[1]
         rc = self._mqtt_reason_code_value(reason_code)
         with self.lock:
             self.state.platform_connected = False
