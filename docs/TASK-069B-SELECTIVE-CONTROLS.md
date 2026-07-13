@@ -145,3 +145,21 @@ observations.
 Interactive browser visual acceptance remains pending: enterprise policy blocks
 the controlling in-app browser. That policy was not bypassed, and no browser
 visual acceptance is claimed.
+
+## Blocked visual acceptance
+
+- **Blocker:** Interactive browser visual QA of the installed
+  `integrations/umec-mqtt-v3` HomeUI page cannot be run from the supervising
+  Codex session because its in-app browser is blocked by enterprise policy.
+- **Components:** Installed extension entry
+  `packaging/root/usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js`,
+  manifest/proxy route, and physical controller `10.200.200.1`.
+- **Completed attempts/evidence:** Package/runtime/API, authenticated proxy,
+  config redaction, module and control policy changes, OpenRemote projection,
+  and live datapoint history were verified. Visual QA has not passed.
+- **Prohibited workaround:** Do not use alternate browser automation,
+  Playwright/CDP, direct HTTP rendering, or a policy bypass as a substitute for
+  interactive visual QA.
+- **Smallest owner decision:** Either open the page in a normal authenticated WB
+  WebUI browser and confirm the listed visual checks, or provide an approved
+  interactive browser session for the check.
