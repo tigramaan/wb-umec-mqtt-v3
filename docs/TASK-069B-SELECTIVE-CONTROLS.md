@@ -101,3 +101,39 @@ roles/redaction/validation, static EN/RU parity and responsive control-editor
 markers, package content, reproducibility, and Python 3.9 syntax. No physical
 controller install, service restart, platform traffic, or browser visual
 acceptance is part of this coding run.
+
+## Live acceptance evidence
+
+The build from commit `666d732` produced
+`wb-umec-mqtt-v3-agent_0.2.13_all.deb`. Before installation, 135 automated
+tests, JavaScript syntax validation, Python compilation, and package checks
+passed. These automated results are distinct from the following runtime
+observations.
+
+- A physical PLC was upgraded from `0.2.12` to `0.2.13`. Afterwards,
+  `wb-umec-mqtt-v3-agent` was active, the platform and local MQTT connections
+  were connected, and HomeUI used
+  `/run/wb-umec-mqtt-v3-agent/homeui.sock`. The existing configuration was
+  preserved.
+- The HomeUI control API discovered 30 controls for `WB-MSWv4`, 10 numeric in
+  the observed device state. A temporary administrator-only write set the
+  `Temperature` threshold to `0.2` and heartbeat to `90` seconds and deselected
+  `LED Glow Duration`; API readback confirmed the changes. The test was then
+  reverted. Current control policy is at its defaults with no device entries or
+  overrides.
+- The OpenRemote child `WB-MSW v.4 137` reflected the policy metadata and,
+  during the temporary test, omitted the selected-out reported/lifecycle
+  attributes. Resetting the policy restored them. No assets or history were
+  deleted.
+- The root `WB AW4OTJO3 - v3 bridge` had module children, including
+  `WB-MSW v.4 137`, rather than a flat module-prefix projection. A 24-hour
+  query returned 933 existing ADC history datapoints. The disconnected
+  `Temperature` input had no datapoints, as expected without a fresh reading.
+- Proxy/runtime checks confirmed the package dependency
+  `wb-mqtt-homeui (>= 2.238.3)`, a root-owned `0750` socket directory and `0660`
+  socket, and installed-backend handling of trusted manifest directories and
+  role-header proxying. No public agent TCP listener was present.
+
+Interactive browser visual acceptance remains pending: enterprise policy blocks
+the controlling in-app browser. That policy was not bypassed, and no browser
+visual acceptance is claimed.
