@@ -1,9 +1,8 @@
 # TASK-066 0.2.12 Verification
 
-Verification date: 2026-07-13 UTC. This record combines repository checks for
-package `0.2.12` with sanitized prior live evidence for package `0.2.11`. This
-documentation update performs no controller, service, MQTT, or OpenRemote
-mutation.
+Verification date: 2026-07-13 UTC. This record combines repository checks with
+sanitized live deployment evidence for package `0.2.12`. This documentation
+update performs no controller, service, MQTT, or OpenRemote mutation.
 
 ## Result
 
@@ -28,22 +27,24 @@ mutation.
 
 ## Completed Live Evidence
 
-- One prior `wb-umec-mqtt-v3-agent_0.2.11_all.deb` was installed on the physical
-  WirenBoard through Debug USB SSH, upgrading `0.2.10`. Its installed SHA-256
-  matched the release verification value below.
-- The agent service restarted successfully and is active. Its HomeUI Unix
-  socket exists.
-- The installed entry bundle contains none of `local_mqtt`, `localHost`, or
-  `localPort`. No public `:8088` UI was introduced.
-- After the current `c3919e6` code check, the bridge was restarted and reported
-  ready, with ingest, publisher, OpenRemote MQTT, and OpenRemote HTTP connected.
+- `wb-umec-mqtt-v3-agent_0.2.12_all.deb` was installed on the physical
+  WirenBoard through Debug USB SSH, upgrading the previously installed
+  `0.2.11`. The installed artifact SHA-256 is
+  `28309b81ba50d34da54d3068498a65fdc61bd6668bd233af2d4a593491ab7ac6`.
+- After the upgrade, the agent service is active and its HomeUI Unix socket
+  exists.
+- The installed entry bundle contains the RU/EN language control and contains
+  none of `local_mqtt`, `localHost`, or `localPort`.
+- After the upgrade, bridge health remains ready with all three MQTT
+  connections and the OpenRemote HTTP connection connected.
 - Read-only live OpenRemote evidence shows the provisioned PLC root as a parent
   with separate present/online ThingAsset children: `WB-MSW v.4 137`
   (`WB-MSWv4`), `ADCs` (`wb-adc`), `wb-gpio`, and `CHINT DDSU666`
   (`wb-modbus-0-0`). Historical service child assets remain retained but are
   missing/offline under the new default service policy.
-- The root has no module-prefixed telemetry. Active ADC `sensor_v3_3` has a
-  value, freshness, timestamps, and readable history.
+- The root has no module-prefixed telemetry. Current ADC telemetry continues
+  with a value, freshness, and timestamps; readable history also remains
+  available.
 
 ## Release Change
 

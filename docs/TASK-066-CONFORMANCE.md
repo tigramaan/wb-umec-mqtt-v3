@@ -122,22 +122,23 @@ deploy, restart, or mutate controller, MQTT, or OpenRemote state.
 
 ## Completed Live Conformance Evidence
 
-- A single prior `wb-umec-mqtt-v3-agent_0.2.11_all.deb` was installed through Debug
-  USB SSH on the physical WirenBoard as an upgrade from `0.2.10`. The installed
-  artifact SHA-256 matched
-  `c2eafc727398741f91260025a8e88ddba64992fa9dc0da1da09f204e5e782f31`.
-- The agent service restarted successfully, is active, and its HomeUI Unix
-  socket exists. The installed entry bundle has no `local_mqtt`, `localHost`,
-  or `localPort` terms, and no public `:8088` UI was introduced.
-- Following the current `c3919e6` code check, the restarted bridge reported
-  ready with ingest, publisher, OpenRemote MQTT, and OpenRemote HTTP connected.
+- `wb-umec-mqtt-v3-agent_0.2.12_all.deb` was installed through Debug USB SSH on
+  the physical WirenBoard, upgrading the previously installed `0.2.11`. The
+  installed artifact SHA-256 is
+  `28309b81ba50d34da54d3068498a65fdc61bd6668bd233af2d4a593491ab7ac6`.
+- After the upgrade, the agent service is active and its HomeUI Unix socket
+  exists. The installed entry bundle contains the RU/EN language control and
+  has no `local_mqtt`, `localHost`, or `localPort` fields.
+- After the upgrade, bridge health remains ready with all three MQTT
+  connections and the OpenRemote HTTP connection connected.
 - Read-only OpenRemote evidence confirms that the provisioned PLC root is a
   parent of separate present/online ThingAsset children: `WB-MSW v.4 137`
   (`WB-MSWv4`), `ADCs` (`wb-adc`), `wb-gpio`, and `CHINT DDSU666`
   (`wb-modbus-0-0`). Retained historical service children are missing/offline,
   as required by the new default service policy.
-- The root has no module-prefixed telemetry. Active ADC `sensor_v3_3` has a
-  value, freshness, timestamps, and readable history.
+- The root has no module-prefixed telemetry. Current ADC telemetry continues
+  with a value, freshness, and timestamps; readable history also remains
+  available.
 
 ## Operator Installation / Установка оператором
 
