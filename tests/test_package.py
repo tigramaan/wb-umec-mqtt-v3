@@ -2,6 +2,7 @@ import gzip
 import io
 import os
 import re
+import shutil
 import subprocess
 import tarfile
 from pathlib import Path
@@ -61,6 +62,42 @@ def _write_paho_stub(root: Path) -> Path:
     return root
 
 
+def _simulate_apt_install(deb: Path, packages_fixture: Path, tmp_path: Path):
+    repo = tmp_path / "repo"
+    lists = tmp_path / "state/lists"
+    archives = tmp_path / "cache/archives"
+    repo.mkdir(parents=True)
+    (lists / "partial").mkdir(parents=True)
+    (archives / "partial").mkdir(parents=True)
+    shutil.copy2(packages_fixture, repo / "Packages")
+    sources = tmp_path / "sources.list"
+    sources.write_text(f"deb [trusted=yes] file:{repo} ./\n", encoding="utf-8")
+    status = tmp_path / "status"
+    status.write_text("", encoding="utf-8")
+    options = [
+        "-o", f"Dir::Etc::sourcelist={sources}",
+        "-o", "Dir::Etc::sourceparts=-",
+        "-o", f"Dir::State::status={status}",
+        "-o", f"Dir::State::lists={lists}",
+        "-o", f"Dir::Cache::archives={archives}",
+        "-o", f"Dir::Cache::pkgcache={tmp_path / 'cache/pkgcache.bin'}",
+        "-o", f"Dir::Cache::srcpkgcache={tmp_path / 'cache/srcpkgcache.bin'}",
+        "-o", "APT::Get::List-Cleanup=0",
+    ]
+    subprocess.run(
+        ["apt-get", *options, "update"],
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+    return subprocess.run(
+        ["apt-get", *options, "--simulate", "--no-download", "install", str(deb)],
+        check=False,
+        text=True,
+        capture_output=True,
+    )
+
+
 REMOVED_PACKAGE_PATHS = (
     "etc/" + "wb-" + "rules/" + "umec_agent_" + "control.js",
     "usr/lib/python3/dist-packages/umec_agent/" + "http_" + "api.py",
@@ -106,9 +143,9 @@ def _tracked_product_files():
 def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     out = tmp_path / "dist"
     subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
-    first = (out / "wb-umec-mqtt-v3-agent_0.2.3_all.deb").read_bytes()
+    first = (out / "wb-umec-mqtt-v3-agent_0.2.4_all.deb").read_bytes()
     subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
-    deb = out / "wb-umec-mqtt-v3-agent_0.2.3_all.deb"
+    deb = out / "wb-umec-mqtt-v3-agent_0.2.4_all.deb"
     assert deb.read_bytes() == first
 
     members = _ar_members(deb)
@@ -127,10 +164,10 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js" in data_members
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in data_members)
     control_text = _control_text(members["control.tar.gz"])
-    assert "Version: 0.2.3" in control_text
+    assert "Version: 0.2.4" in control_text
     assert "python3-paho-mqtt (>= 1.5.1-1)" in control_text
-    assert "wb-mqtt-homeui (>= 2.238.0)" in control_text
-    assert "wb-homeui-backend (>= 2.238.0)" in control_text
+    assert "wb-mqtt-homeui (>= 2.238.3)" in control_text
+    assert "wb-homeui-backend" not in control_text
     assert "python3-paho-mqtt (>= 1.6)" not in control_text
     assert "python3-paho-mqtt (>= 2.0)" not in control_text
     postinst_text = _control_member_text(members["control.tar.gz"], "postinst")
@@ -139,10 +176,26 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "rm -rf /usr/lib/python3/dist-packages/__pycache__" not in postinst_text
 
 
+def test_debian_package_apt_dependency_resolution(tmp_path):
+    out = tmp_path / "dist"
+    subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
+    deb = out / "wb-umec-mqtt-v3-agent_0.2.4_all.deb"
+    fixtures = Path(__file__).parent / "fixtures/apt"
+
+    compatible = _simulate_apt_install(deb, fixtures / "compatible.Packages", tmp_path / "compatible")
+    assert compatible.returncode == 0, compatible.stderr
+    assert "Inst wb-mqtt-homeui (2.238.3" in compatible.stdout
+    assert "Inst wb-homeui-backend (2.238.3" in compatible.stdout
+
+    old = _simulate_apt_install(deb, fixtures / "old-homeui.Packages", tmp_path / "old")
+    assert old.returncode != 0
+    assert "wb-mqtt-homeui (>= 2.238.3)" in old.stdout + old.stderr
+
+
 def test_debian_package_service_module_imports_from_installed_tree(tmp_path):
     out = tmp_path / "dist"
     subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
-    deb = out / "wb-umec-mqtt-v3-agent_0.2.3_all.deb"
+    deb = out / "wb-umec-mqtt-v3-agent_0.2.4_all.deb"
 
     root = tmp_path / "installed"
     _extract_data_tree(deb, root)
@@ -171,7 +224,7 @@ def test_debian_package_service_module_imports_from_installed_tree(tmp_path):
 def test_debian_package_excludes_removed_control_surface(tmp_path):
     out = tmp_path / "dist"
     subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
-    deb = out / "wb-umec-mqtt-v3-agent_0.2.3_all.deb"
+    deb = out / "wb-umec-mqtt-v3-agent_0.2.4_all.deb"
 
     members = _ar_members(deb)
     data_members = _tar_names(members["data.tar.gz"])

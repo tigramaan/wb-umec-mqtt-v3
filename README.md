@@ -131,11 +131,11 @@ PUT /config
 PUT /modules
 ```
 
-The package depends on `wb-mqtt-homeui (>= 2.238.0)` and
-`wb-homeui-backend (>= 2.238.0)`, selected conservatively from the trusted
-HomeUI extension API fork available during implementation. Incompatible HomeUI
-firmware fails package dependency resolution instead of silently falling back to
-a public port.
+The agent package has one direct HomeUI runtime dependency:
+`wb-mqtt-homeui (>= 2.238.3)`. The matching `wb-homeui-backend` is an exact,
+transitive dependency of `wb-mqtt-homeui`; it is deliberately not duplicated in
+the agent metadata. Incompatible HomeUI firmware fails APT dependency resolution
+instead of silently falling back to a public port.
 
 Config saves validate the complete public+secret result before writing. The
 store writes the public and secret JSON for a new generation as private random
@@ -165,16 +165,35 @@ production platform traffic from development verification. Build and test
 locally first. Install on a real WirenBoard only during an approved live
 deployment window with the correct tenant credentials.
 
-## Clean Install And Migration
+## One-package Installation / Установка одним пакетом
 
-On controllers that previously had the old UMEC Agent package, remove that
-package and unit before installing this one:
+Once the configured UMEC/WB APT source provides `wb-mqtt-homeui >= 2.238.3` and
+its matching backend, the operator receives one application artifact and runs
+one install command:
 
 ```bash
-systemctl stop umec-agent 2>/dev/null || true
-apt-get purge umec-agent
-dpkg -i wb-umec-mqtt-v3-agent_0.2.3_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.2.4_all.deb
 ```
+
+APT installs the agent and resolves the HomeUI packages from the configured
+repository. The local agent `.deb` is therefore not a standalone/static bundle.
+Its `Conflicts`/`Replaces` metadata handles the old `umec-agent`; no v1 runtime
+is included.
+
+Когда настроенный APT-репозиторий UMEC/WB содержит `wb-mqtt-homeui >= 2.238.3`
+и соответствующий backend, оператор получает один прикладной артефакт и
+выполняет одну приведённую выше команду. APT сам подтягивает HomeUI-зависимости.
+Локальный `.deb` агента не является автономным статическим комплектом и не
+содержит v1 runtime.
+
+We intentionally do not build an embedded “mega-deb”. Bundling foreign `.deb`
+files or invoking `apt`/`dpkg` from maintainer scripts would bypass the Debian
+solver and break supported upgrade, rollback, and dependency ownership. / Мы
+намеренно не собираем встроенный «mega-deb»: вложенные чужие `.deb` или запуск
+`apt`/`dpkg` из maintainer scripts обходят Debian solver и нарушают штатные
+upgrade, rollback и владение зависимостями.
+
+## Configuration And Migration
 
 Configure v3 either through HomeUI at `integrations/umec-mqtt-v3` or with the
 setup command:
@@ -256,7 +275,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.3_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.4_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes.

@@ -3,7 +3,7 @@
 This implementation is repo-only. It does not deploy to, restart, or mutate a
 physical WirenBoard controller.
 
-Release validation targets package version `0.2.3`, a strict upgrade from the
+Release validation targets package version `0.2.4`, a strict upgrade from the
 currently deployed `0.1.1` package.
 
 ## HomeUI Extension
@@ -68,13 +68,33 @@ currently deployed `0.1.1` package.
 
 ## Package
 
-- The package depends on `wb-mqtt-homeui (>= 2.238.0)` and
-  `wb-homeui-backend (>= 2.238.0)`, the conservative dependency selected from
-  the trusted HomeUI fork packaging available during implementation.
-- The built artifact is `wb-umec-mqtt-v3-agent_0.2.3_all.deb`; do not publish
+- The agent has one direct HomeUI dependency: `wb-mqtt-homeui (>= 2.238.3)`.
+  `wb-homeui-backend (= 2.238.3)` is selected transitively by that compatible
+  HomeUI package and is not duplicated in the agent's control metadata.
+- The built artifact is `wb-umec-mqtt-v3-agent_0.2.4_all.deb`; do not publish
   this HomeUI extension package as `0.1.1`.
 - No fallback public port or standalone admin UI is installed.
 - The systemd unit creates `/run/wb-umec-mqtt-v3-agent` for the socket.
+
+## Operator Installation / Установка оператором
+
+When the UMEC/WB APT source provides the declared dependencies, installation is
+one application artifact and one command:
+
+```bash
+apt install ./wb-umec-mqtt-v3-agent_0.2.4_all.deb
+```
+
+APT selects `wb-mqtt-homeui` and its exact matching `wb-homeui-backend`. The
+agent artifact is not a standalone/static `.deb`. / Когда зависимости доступны
+в APT-репозитории UMEC/WB, оператор устанавливает один прикладной артефакт одной
+командой; HomeUI и точная версия backend подтягиваются APT автоматически.
+
+An embedded “mega-deb” is intentionally not used. Shipping foreign `.deb` files
+inside the agent or calling `apt`/`dpkg` from maintainer scripts bypasses the APT
+solver and breaks Debian upgrade/rollback and package ownership. / Встроенный
+«mega-deb» намеренно не используется: он обходит APT solver и ломает штатные
+обновление, откат и владение файлами пакетов.
 
 ## Remaining Acceptance
 
