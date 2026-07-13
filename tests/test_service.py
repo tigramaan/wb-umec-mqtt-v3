@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 from umec_agent.commands import CommandError, MAX_CODE_LENGTH, MAX_TARGET_ID_LENGTH, MAX_TEXT_LENGTH
 from umec_agent.config import AgentConfig, LocalMqttConfig, ModulePolicy, PlatformMqttConfig, WebUiConfig
+from umec_agent.protocol import MessageIds
 import umec_agent.service as service_module
 from umec_agent.service import UmecAgentService
 
@@ -523,7 +524,7 @@ def test_raw_wb_startup_inventory_refresh_emits_full_retained_snapshot():
     assert all(module["online"] == 1 for module in state_modules.values())
 
 
-def test_raw_wb_errors_preserve_values_and_never_report_disconnected_module_online():
+def test_raw_wb_error_transitions_emit_delta_without_inventory_churn():
     svc = service(inventory_interval_sec=300, state_interval_sec=300)
     apply_wb_fixture(svc, "physical_startup.json")
     svc._publish_due_messages()
@@ -532,25 +533,105 @@ def test_raw_wb_errors_preserve_values_and_never_report_disconnected_module_onli
     apply_wb_fixture(svc, "physical_errors.json")
     svc._publish_due_messages()
 
-    inventory, state = platform_payloads(svc)
-    assert inventory["method"] == "inventory"
+    (state,) = platform_payloads(svc)
     assert state["method"] == "state"
-    assert state["params"]["mode"] == 1
+    assert state["params"]["mode"] == 0
     modules = {module["id"]: module for module in state["params"]["modules"]}
     msw = modules["WB-MSWv4"]
     assert msw["online"] == 0
     assert msw["errors"] == [{"code": "device_failure", "state": 1}]
-    assert msw["sensors"][0]["number"] == 23.7
-    assert msw["sensors"][0]["errors"] == [
-        {"code": "sensor_disconnected", "state": 1},
-        {"code": "sensor_stale", "state": 1},
+    assert msw["sensors"] == [
+        {
+            "code": "temperature",
+            "errors": [
+                {"code": "sensor_disconnected", "state": 1},
+                {"code": "sensor_stale", "state": 1},
+            ],
+        }
     ]
     meter = modules["wb-modbus-0-0"]
-    assert meter["online"] == 1
+    assert "online" not in meter
     assert meter["errors"] == [{"code": "device_stale", "state": 1}]
-    assert meter["sensors"] == [
-        {"code": "voltage", "number": 231.5, "errors": [{"code": "sensor_stale", "state": 1}]}
+    assert meter["sensors"] == [{"code": "voltage", "errors": [{"code": "sensor_stale", "state": 1}]}]
+
+
+def test_retained_error_only_startup_publishes_exact_authoritative_wire_state(monkeypatch, caplog):
+    svc = service(inventory_interval_sec=300, state_interval_sec=300)
+    svc.ids = MessageIds(900)
+    monkeypatch.setattr(time, "time", lambda: 400.0)
+    apply_wb_fixture(svc, "physical_offline_retained.json")
+
+    with caplog.at_level("INFO", logger="wb-umec-mqtt-v3-agent"):
+        svc._publish_due_messages()
+
+    assert platform_methods(svc) == ["inventory", "state"]
+    expected = {
+        "jsonrpc": "2.0",
+        "method": "state",
+        "id": 901,
+        "params": {
+            "mode": 1,
+            "timestamp": 400,
+            "device": {"id": "wb-aw4otjo3-v3", "online": 1},
+            "modules": [
+                {
+                    "id": "WB-MSWv4",
+                    "online": 0,
+                    "sensors": [
+                        {
+                            "code": "temperature",
+                            "errors": [{"code": "sensor_disconnected", "state": 1}],
+                        }
+                    ],
+                    "errors": [{"code": "device_failure", "state": 1}],
+                },
+                {
+                    "id": "wb-modbus-0-0",
+                    "online": 0,
+                    "errors": [{"code": "device_failure", "state": 1}],
+                },
+            ],
+        },
+    }
+    raw_state = svc.platform_client.published[1][1]
+    assert raw_state == json.dumps(expected, ensure_ascii=False, separators=(",", ":"))
+    assert "d2p state published mode=1 module_count=2" in caplog.text
+    assert '["WB-MSWv4","wb-modbus-0-0"]' in caplog.text
+    assert "sensor_disconnected" not in caplog.text
+    assert svc.runtime_status()["lastStateModuleIds"] == ["WB-MSWv4", "wb-modbus-0-0"]
+
+
+def test_error_only_module_delta_and_reconnect_snapshot_bypass_suppression():
+    svc = service(inventory_interval_sec=300, state_interval_sec=300)
+    apply_wb_fixture(svc, "physical_offline_retained.json")
+    svc._publish_due_messages()
+    svc.platform_client.published.clear()
+
+    svc._on_local_message(
+        None,
+        None,
+        SimpleNamespace(topic="/devices/wb-modbus-0-0/meta/error", payload=b"", retain=True),
+    )
+    svc._publish_due_messages()
+    delta = platform_payloads(svc)[-1]
+    assert delta["params"]["mode"] == 0
+    assert delta["params"]["modules"] == [
+        {
+            "id": "wb-modbus-0-0",
+            "online": 1,
+            "errors": [{"code": "device_failure", "state": 0}],
+        }
     ]
+
+    svc.platform_client.published.clear()
+    svc._on_platform_disconnect(svc.platform_client, None, {}, 1, None)
+    svc._on_platform_connect(svc.platform_client, None, {}, 0, None)
+    state = platform_payloads(svc)[-1]
+    assert state["params"]["mode"] == 1
+    assert {module["id"]: module["online"] for module in state["params"]["modules"]} == {
+        "WB-MSWv4": 0,
+        "wb-modbus-0-0": 1,
+    }
 
 
 def test_periodic_inventory_refresh_forces_full_state_with_unchanged_values():

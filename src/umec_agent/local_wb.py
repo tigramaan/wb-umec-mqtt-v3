@@ -53,6 +53,11 @@ SERVICE_DRIVERS = frozenset(
     )
 )
 WB_SERIAL_DEVICE_RE = re.compile(r"^wb-[a-z0-9]+(?:-[a-z0-9]+)*_\d+$")
+WB_MODEL_DEVICE_RE = re.compile(r"^wb-[a-z0-9]+v\d+$")
+WB_MODBUS_SLOT_RE = re.compile(r"^wb-modbus-\d+-\d+$")
+DEVICE_INVENTORY_META_KEYS = frozenset(
+    ("device_type", "driver", "firmware", "fw_version", "hardware", "hw", "name", "title")
+)
 
 
 class SnapshotError(ValueError):
@@ -241,7 +246,12 @@ class DeviceState:
             return "physical"
         if driver in PHYSICAL_DRIVERS:
             return "physical"
-        if WB_SERIAL_DEVICE_RE.match(device_id) and (
+        wb_hardware_id = (
+            WB_SERIAL_DEVICE_RE.match(device_id)
+            or WB_MODEL_DEVICE_RE.match(device_id)
+            or WB_MODBUS_SLOT_RE.match(device_id)
+        )
+        if wb_hardware_id and (
             not driver
             or driver in PHYSICAL_DRIVERS
             or device_type.startswith("wb-")
@@ -312,7 +322,7 @@ class WirenBoardSnapshot:
                 continue
             if device.virtual and not self.include_virtual_devices and device.id not in self.service_devices:
                 continue
-            if not device.controls:
+            if not device.controls and not {"error", "disconnected"}.intersection(device.meta):
                 continue
             if len(device.controls) > self.max_controls_per_module:
                 raise SnapshotError(f"module {device.id} exceeds max_controls_per_module")
@@ -428,11 +438,13 @@ class WirenBoardSnapshot:
                 if title is not None and device.title != title:
                     device.title = title
                     changed = True
+                    self.inventory_dirty = True
                 continue
             if device.meta.get(key) != value:
                 device.meta[key] = value
                 changed = True
-        self.inventory_dirty = self.inventory_dirty or changed
+                if key in DEVICE_INVENTORY_META_KEYS:
+                    self.inventory_dirty = True
         return changed
 
     @staticmethod

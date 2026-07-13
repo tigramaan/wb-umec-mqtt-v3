@@ -3,8 +3,8 @@
 This implementation is repo-only. It does not deploy to, restart, or mutate a
 physical WirenBoard controller.
 
-Release validation targets package version `0.2.7`, a strict upgrade from the
-previous physically audited `0.2.6` package.
+Release validation targets package version `0.2.8`, a strict upgrade from the
+physically disproven `0.2.7` package.
 
 ## HomeUI Extension
 
@@ -74,6 +74,10 @@ previous physically audited `0.2.6` package.
 - Agent/platform start, each successful inventory publication, and a HomeUI
   module-policy change request a full mode `1` state. The request is cleared
   only after platform MQTT accepts the state publish.
+- Published modules represented only by retained WB error metadata remain in
+  inventory and state even with no controls or scalar readings. Canonical WB
+  model and Modbus slot IDs provide the physical classification needed when no
+  other retained discovery metadata exists.
 - WB aggregate JSON metadata and legacy metadata subtopics feed the same
   snapshot. Native WB device IDs remain the v3 module IDs.
 - Device error flag `r` produces `online=0` and `device_failure`; control flag
@@ -83,13 +87,19 @@ previous physically audited `0.2.6` package.
 - A device-level stale-only `p` condition remains connected but is never
   reported healthy: `device_stale` is active. A device-level `r` condition is
   never reported online.
+- Error metadata changes do not create inventory churn. Active and cleared
+  errors are emitted as mode `0` transitions; startup, inventory refresh, and
+  reconnect mode `1` snapshots bypass the value/error delta tracker.
+- A redacted state-publish event and HomeUI status evidence expose only mode,
+  module count, and module IDs. They never include readings, error details,
+  credentials, or raw MQTT payloads.
 
 ## Package
 
 - The agent has one direct HomeUI dependency: `wb-mqtt-homeui (>= 2.238.3)`.
   `wb-homeui-backend (= 2.238.3)` is selected transitively by that compatible
   HomeUI package and is not duplicated in the agent's control metadata.
-- The built artifact is `wb-umec-mqtt-v3-agent_0.2.7_all.deb`; do not publish
+- The built artifact is `wb-umec-mqtt-v3-agent_0.2.8_all.deb`; do not publish
   this HomeUI extension package as `0.1.1`.
 - No fallback public port or standalone admin UI is installed.
 - The systemd unit creates `/run/wb-umec-mqtt-v3-agent` for the socket.
@@ -106,7 +116,7 @@ When the UMEC/WB APT source provides the declared dependencies, installation is
 one application artifact and one command:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.2.7_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.2.8_all.deb
 ```
 
 APT selects `wb-mqtt-homeui` and its exact matching `wb-homeui-backend`. The
@@ -126,7 +136,7 @@ solver and breaks Debian upgrade/rollback and package ownership. / Встрое�
   `CHINT DDSU666`, full refresh semantics, timestamps, `r`/`p` availability,
   preserved last-good values, socket API, role guards, redaction, package
   manifest, and setup behavior.
-- Physical acceptance still remains for `0.2.7`: install during an approved
+- Physical acceptance still remains for `0.2.8`: install during an approved
   maintenance window and verify live OpenRemote value/status mapping. This
   repository task does not deploy, restart the controller, or change
   credentials.

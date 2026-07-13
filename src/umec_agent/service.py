@@ -52,6 +52,8 @@ class RuntimeState:
     last_platform_response: str | None = None
     last_platform_response_ts: float = 0.0
     last_command_ts: float = 0.0
+    last_state_mode: int | None = None
+    last_state_module_ids: tuple[str, ...] = ()
     pending_requests: OrderedDict[int, str] = field(default_factory=OrderedDict)
 
 
@@ -367,12 +369,21 @@ class UmecAgentService:
             )
         if not self._publish_d2p(message, kind="state"):
             return False
+        module_ids = tuple(module["id"] for module in message["params"]["modules"])
         with self.lock:
             self.tracker = candidate_tracker
             self.state.last_state_ts = time.time()
+            self.state.last_state_mode = mode
+            self.state.last_state_module_ids = module_ids
             self.state.state_dirty = False
             if mode == 1:
                 self.state.full_state_dirty = False
+        LOGGER.info(
+            "d2p state published mode=%d module_count=%d module_ids=%s",
+            mode,
+            len(module_ids),
+            json.dumps(module_ids, ensure_ascii=True, separators=(",", ":")),
+        )
         return True
 
     def _publish_d2p(self, message: dict[str, Any], *, kind: str) -> bool:
@@ -438,6 +449,9 @@ class UmecAgentService:
                 "ackMode": self.state.ack_enabled,
                 "lastInventoryTs": self.state.last_inventory_ts or None,
                 "lastStateTs": self.state.last_state_ts or None,
+                "lastStateMode": self.state.last_state_mode,
+                "lastStateModuleCount": len(self.state.last_state_module_ids),
+                "lastStateModuleIds": list(self.state.last_state_module_ids),
                 "lastPlatformResponse": self.state.last_platform_response,
                 "lastPlatformResponseTs": self.state.last_platform_response_ts or None,
                 "lastCommandTs": self.state.last_command_ts or None,

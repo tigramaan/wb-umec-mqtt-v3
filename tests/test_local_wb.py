@@ -98,6 +98,23 @@ def test_snapshot_collects_physical_device_controls():
     assert control.readonly is True
 
 
+def test_error_only_physical_modules_remain_discoverable_through_recovery():
+    snapshot = WirenBoardSnapshot()
+    snapshot.update_topic("/devices/WB-MSWv4/meta/error", "r", retain=True)
+    snapshot.update_topic("/devices/wb-modbus-0-0/meta/error", "r", retain=True)
+
+    failed = snapshot.module_devices(ModulePolicy())
+    assert [device.id for device in failed] == ["WB-MSWv4", "wb-modbus-0-0"]
+    assert all(device.controls == {} for device in failed)
+    assert all(device.online == 0 for device in failed)
+
+    snapshot.update_topic("/devices/WB-MSWv4/meta/error", "", retain=True)
+
+    recovered = snapshot.module_devices(ModulePolicy())
+    assert [device.id for device in recovered] == ["WB-MSWv4", "wb-modbus-0-0"]
+    assert recovered[0].online == 1
+
+
 def test_service_devices_are_discovered_but_not_published_by_default():
     snapshot = WirenBoardSnapshot(ignored_devices=("ignored_virtual_device",), include_virtual_devices=False)
     snapshot.update_topic("/devices/system/meta/driver", "virtual")

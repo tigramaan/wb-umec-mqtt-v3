@@ -1,0 +1,20 @@
+[
+  {
+    "topic": "/devices/WB-MSWv4/meta/error",
+    "payload": "r",
+    "retain": true,
+    "ts": 300.0
+  },
+  {
+    "topic": "/devices/WB-MSWv4/controls/Temperature/meta/error",
+    "payload": "r",
+    "retain": true,
+    "ts": 300.1
+  },
+  {
+    "topic": "/devices/wb-modbus-0-0/meta/error",
+    "payload": "r",
+    "retain": true,
+    "ts": 301.0
+  }
+]

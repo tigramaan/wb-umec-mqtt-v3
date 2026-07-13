@@ -34,6 +34,10 @@ routes.
   failed publish is retried with the same changes. Agent/platform start, every
   successful inventory refresh, and module-policy changes force a mode `1`
   current snapshot so the platform cannot retain values omitted by a delta.
+- Snapshot state includes every published module even when its only retained WB
+  facts are device/control errors and it has no scalar reading. Canonical WB
+  hardware IDs such as `WB-MSWv4` and `wb-modbus-0-0` remain discoverable from
+  error-only retained topics, including after an error clears.
 - Retained WB control topics are the broker's current last-known values and are
   included in full snapshots. They are not presented as a new measurement:
   active WB error metadata is emitted with the preserved value, and unchanged
@@ -49,6 +53,9 @@ routes.
   `sensor_stale`; `w` maps to a stable write-failure error without falsely
   changing read availability. Both aggregate JSON `/meta` payloads and legacy
   metadata subtopics are accepted.
+- Each admitted state publish records only its mode, module count, and module
+  IDs in the journal and authenticated HomeUI status. Sensor values, error
+  details, credentials, and MQTT payloads are not logged.
 - P2D accepts only top-level PDF `commands` and `config` sections plus
   `modules[]`. `params.device` and global/direct command fallbacks are
   rejected.
@@ -178,7 +185,7 @@ its matching backend, the operator receives one application artifact and runs
 one install command:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.2.7_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.2.8_all.deb
 ```
 
 APT installs the agent and resolves the HomeUI packages from the configured
@@ -292,7 +299,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.7_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.8_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes. It also rejects staged Python packages with missing relative imports.
