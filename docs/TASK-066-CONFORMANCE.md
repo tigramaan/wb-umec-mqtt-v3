@@ -3,7 +3,7 @@
 This implementation is repo-only. It does not deploy to, restart, or mutate a
 physical WirenBoard controller.
 
-Release validation targets package version `0.2.4`, a strict upgrade from the
+Release validation targets package version `0.2.5`, a strict upgrade from the
 currently deployed `0.1.1` package.
 
 ## HomeUI Extension
@@ -71,7 +71,7 @@ currently deployed `0.1.1` package.
 - The agent has one direct HomeUI dependency: `wb-mqtt-homeui (>= 2.238.3)`.
   `wb-homeui-backend (= 2.238.3)` is selected transitively by that compatible
   HomeUI package and is not duplicated in the agent's control metadata.
-- The built artifact is `wb-umec-mqtt-v3-agent_0.2.4_all.deb`; do not publish
+- The built artifact is `wb-umec-mqtt-v3-agent_0.2.5_all.deb`; do not publish
   this HomeUI extension package as `0.1.1`.
 - No fallback public port or standalone admin UI is installed.
 - The systemd unit creates `/run/wb-umec-mqtt-v3-agent` for the socket.
@@ -82,7 +82,7 @@ When the UMEC/WB APT source provides the declared dependencies, installation is
 one application artifact and one command:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.2.4_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.2.5_all.deb
 ```
 
 APT selects `wb-mqtt-homeui` and its exact matching `wb-homeui-backend`. The

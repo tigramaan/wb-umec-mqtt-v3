@@ -1,11 +1,17 @@
+import ast
 import gzip
 import io
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
+
+import pytest
+
+from tools.build_deb import _validate_staged_python_package
 
 
 def _ar_members(path):
@@ -60,6 +66,27 @@ def _write_paho_stub(root: Path) -> Path:
         encoding="utf-8",
     )
     return root
+
+
+def _project_version() -> str:
+    text = Path("pyproject.toml").read_text(encoding="utf-8")
+    return re.search(r'^version = "([^"]+)"$', text, re.MULTILINE).group(1)
+
+
+def _built_deb(out: Path) -> Path:
+    subprocess.run([sys.executable, "tools/build_deb.py", "--output-dir", str(out)], check=True)
+    return out / f"wb-umec-mqtt-v3-agent_{_project_version()}_all.deb"
+
+
+def _clean_package_env(root: Path, paho_stub: Path, home: Path) -> dict[str, str]:
+    return {
+        "HOME": str(home),
+        "LC_ALL": "C",
+        "PATH": "/usr/bin:/bin",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
+        "PYTHONPATH": os.pathsep.join([str(root / "usr/lib/python3/dist-packages"), str(paho_stub)]),
+    }
 
 
 def _simulate_apt_install(deb: Path, packages_fixture: Path, tmp_path: Path):
@@ -142,10 +169,9 @@ def _tracked_product_files():
 
 def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     out = tmp_path / "dist"
-    subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
-    first = (out / "wb-umec-mqtt-v3-agent_0.2.4_all.deb").read_bytes()
-    subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
-    deb = out / "wb-umec-mqtt-v3-agent_0.2.4_all.deb"
+    deb = _built_deb(out)
+    first = deb.read_bytes()
+    deb = _built_deb(out)
     assert deb.read_bytes() == first
 
     members = _ar_members(deb)
@@ -164,7 +190,7 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js" in data_members
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in data_members)
     control_text = _control_text(members["control.tar.gz"])
-    assert "Version: 0.2.4" in control_text
+    assert f"Version: {_project_version()}" in control_text
     assert "python3-paho-mqtt (>= 1.5.1-1)" in control_text
     assert "wb-mqtt-homeui (>= 2.238.3)" in control_text
     assert "wb-homeui-backend" not in control_text
@@ -178,8 +204,7 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
 
 def test_debian_package_apt_dependency_resolution(tmp_path):
     out = tmp_path / "dist"
-    subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
-    deb = out / "wb-umec-mqtt-v3-agent_0.2.4_all.deb"
+    deb = _built_deb(out)
     fixtures = Path(__file__).parent / "fixtures/apt"
 
     compatible = _simulate_apt_install(deb, fixtures / "compatible.Packages", tmp_path / "compatible")
@@ -192,10 +217,9 @@ def test_debian_package_apt_dependency_resolution(tmp_path):
     assert "wb-mqtt-homeui (>= 2.238.3)" in old.stdout + old.stderr
 
 
-def test_debian_package_service_module_imports_from_installed_tree(tmp_path):
+def test_debian_package_systemd_entrypoint_runs_from_clean_extracted_tree(tmp_path):
     out = tmp_path / "dist"
-    subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
-    deb = out / "wb-umec-mqtt-v3-agent_0.2.4_all.deb"
+    deb = _built_deb(out)
 
     root = tmp_path / "installed"
     _extract_data_tree(deb, root)
@@ -203,28 +227,73 @@ def test_debian_package_service_module_imports_from_installed_tree(tmp_path):
     assert (package_dir / "http.py").is_file()
     assert not (package_dir / ("http_" + "api.py")).exists()
 
+    unit = (root / "etc/systemd/system/wb-umec-mqtt-v3-agent.service").read_text(encoding="utf-8")
+    exec_start = re.search(r"^ExecStart=(\S+)$", unit, re.MULTILINE).group(1)
+    packaged_launcher = root / exec_start.removeprefix("/")
+    assert packaged_launcher.is_file()
+    assert packaged_launcher.read_text(encoding="utf-8").splitlines()[-1] == (
+        'exec /usr/bin/python3 -m umec_agent.service "$@"'
+    )
+
+    paho_stub = _write_paho_stub(tmp_path / "paho-stub")
     result = subprocess.run(
-        ["python3", "-m", "umec_agent.service", "--help"],
+        ["/bin/sh", str(packaged_launcher), "--help"],
         check=True,
         text=True,
         capture_output=True,
-        env={
-            **os.environ,
-            "PYTHONPATH": os.pathsep.join(
-                [
-                    str(root / "usr/lib/python3/dist-packages"),
-                    str(_write_paho_stub(tmp_path / "paho-stub")),
-                ]
-            ),
-        },
+        cwd=tmp_path,
+        env=_clean_package_env(root, paho_stub, tmp_path / "home"),
     )
     assert "Run UMEC MQTT v3 WirenBoard agent" in result.stdout
 
 
+def test_debian_package_wb8_bullseye_python39_syntax_and_import_smoke(tmp_path):
+    deb = _built_deb(tmp_path / "dist")
+    root = tmp_path / "bullseye-root"
+    _extract_data_tree(deb, root)
+    package_dir = root / "usr/lib/python3/dist-packages/umec_agent"
+
+    # CPython's feature_version checks the 3.9 grammar; this is a syntax gate,
+    # not an emulation of the WB8/Bullseye runtime.
+    sources = sorted(package_dir.glob("*.py"))
+    assert sources
+    for source in sources:
+        compile(
+            ast_parse_python39(source.read_text(encoding="utf-8"), str(source)),
+            str(source),
+            "exec",
+        )
+
+    python39 = shutil.which("python3.9")
+    if python39 is None:
+        return
+    result = subprocess.run(
+        [python39, "-m", "umec_agent.service", "--help"],
+        check=True,
+        text=True,
+        capture_output=True,
+        cwd=tmp_path,
+        env=_clean_package_env(root, _write_paho_stub(tmp_path / "paho39-stub"), tmp_path / "home39"),
+    )
+    assert "Run UMEC MQTT v3 WirenBoard agent" in result.stdout
+
+
+def ast_parse_python39(source: str, filename: str):
+    return ast.parse(source, filename=filename, feature_version=(3, 9))
+
+
+def test_package_builder_rejects_missing_internal_module(tmp_path):
+    package = tmp_path / "umec_agent"
+    package.mkdir()
+    (package / "service.py").write_text("from .missing_runtime_module import Server\n", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="misses internal module 'missing_runtime_module'"):
+        _validate_staged_python_package(package)
+
+
 def test_debian_package_excludes_removed_control_surface(tmp_path):
     out = tmp_path / "dist"
-    subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
-    deb = out / "wb-umec-mqtt-v3-agent_0.2.4_all.deb"
+    deb = _built_deb(out)
 
     members = _ar_members(deb)
     data_members = _tar_names(members["data.tar.gz"])

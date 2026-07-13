@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import gzip
 import io
 import os
@@ -54,11 +55,30 @@ def _stage_data(data_root: Path) -> None:
     package_dst = data_root / "usr" / "lib" / "python3" / "dist-packages" / "umec_agent"
     package_dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(ROOT / "src" / "umec_agent", package_dst, dirs_exist_ok=True, ignore=_copy_ignore)
+    _validate_staged_python_package(package_dst)
     for path in (
         data_root / "usr" / "bin" / "wb-umec-mqtt-v3-agent",
         data_root / "usr" / "bin" / "wb-umec-mqtt-v3-agent-setup",
     ):
         path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def _validate_staged_python_package(package_dir: Path) -> None:
+    """Reject a release whose staged internal imports are not packaged."""
+    for source_path in sorted(package_dir.rglob("*.py")):
+        tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom) or not node.level or not node.module:
+                continue
+            relative_base = source_path.parent
+            for _ in range(node.level - 1):
+                relative_base = relative_base.parent
+            module_path = relative_base / Path(*node.module.split("."))
+            if not module_path.with_suffix(".py").is_file() and not (module_path / "__init__.py").is_file():
+                relative_source = source_path.relative_to(package_dir)
+                raise RuntimeError(
+                    f"staged package misses internal module {node.module!r} imported by {relative_source}"
+                )
 
 
 def _stage_control(control_root: Path) -> None:
