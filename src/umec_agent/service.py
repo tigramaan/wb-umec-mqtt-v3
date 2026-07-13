@@ -78,8 +78,14 @@ class UmecAgentService:
         self.ids = MessageIds(int(time.time()))
         self.lock = threading.RLock()
         self.stop_event = threading.Event()
-        self.local_client = mqtt.Client(client_id=f"umec-local-{config.platform.device_id}")
-        self.platform_client = mqtt.Client(client_id=config.platform.device_id)
+        self.local_client = mqtt.Client(
+            callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
+            client_id=f"umec-local-{config.platform.device_id}",
+        )
+        self.platform_client = mqtt.Client(
+            callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
+            client_id=config.platform.device_id,
+        )
         self._configure_clients()
         self.http_server = UmecHttpServer(
             config=config,
@@ -141,7 +147,15 @@ class UmecAgentService:
         self.local_client.connect_async(self.config.local_mqtt.host, self.config.local_mqtt.port, keepalive=30)
         self.platform_client.connect_async(self.config.platform.host, self.config.platform.port, keepalive=60)
 
-    def _on_local_connect(self, client: mqtt.Client, _userdata: Any, _flags: dict[str, Any], rc: int) -> None:
+    def _on_local_connect(
+        self,
+        client: mqtt.Client,
+        _userdata: Any,
+        _flags: mqtt.ConnectFlags,
+        reason_code: mqtt.ReasonCode,
+        _properties: mqtt.Properties | None,
+    ) -> None:
+        rc = self._mqtt_reason_code_value(reason_code)
         with self.lock:
             self.state.local_connected = rc == 0
             self.state.local_status = "connected" if rc == 0 else "disconnected"
@@ -152,7 +166,15 @@ class UmecAgentService:
         for topic in LOCAL_TOPICS:
             client.subscribe(topic, qos=0)
 
-    def _on_local_disconnect(self, _client: mqtt.Client, _userdata: Any, rc: int) -> None:
+    def _on_local_disconnect(
+        self,
+        _client: mqtt.Client,
+        _userdata: Any,
+        _disconnect_flags: mqtt.DisconnectFlags,
+        reason_code: mqtt.ReasonCode,
+        _properties: mqtt.Properties | None,
+    ) -> None:
+        rc = self._mqtt_reason_code_value(reason_code)
         with self.lock:
             self.state.local_connected = False
             self.state.local_status = "disconnected"
@@ -173,7 +195,15 @@ class UmecAgentService:
         except Exception as exc:  # noqa: BLE001
             self._record_error(f"local topic parse failed: {exc}")
 
-    def _on_platform_connect(self, client: mqtt.Client, _userdata: Any, _flags: dict[str, Any], rc: int) -> None:
+    def _on_platform_connect(
+        self,
+        client: mqtt.Client,
+        _userdata: Any,
+        _flags: mqtt.ConnectFlags,
+        reason_code: mqtt.ReasonCode,
+        _properties: mqtt.Properties | None,
+    ) -> None:
+        rc = self._mqtt_reason_code_value(reason_code)
         with self.lock:
             was_connected = self.state.platform_connected
             self.state.platform_connected = rc == 0
@@ -189,7 +219,15 @@ class UmecAgentService:
             self.state.state_dirty = True
         self._publish_due_messages(force_resync=True)
 
-    def _on_platform_disconnect(self, _client: mqtt.Client, _userdata: Any, rc: int) -> None:
+    def _on_platform_disconnect(
+        self,
+        _client: mqtt.Client,
+        _userdata: Any,
+        _disconnect_flags: mqtt.DisconnectFlags,
+        reason_code: mqtt.ReasonCode,
+        _properties: mqtt.Properties | None,
+    ) -> None:
+        rc = self._mqtt_reason_code_value(reason_code)
         with self.lock:
             self.state.platform_connected = False
             self.state.platform_status = "disconnected"
@@ -363,6 +401,13 @@ class UmecAgentService:
         if rc not in (None, success):
             raise CommandError(-32050, f"{label} publish failed rc={rc}")
         return True
+
+    def _mqtt_reason_code_value(self, reason_code: Any) -> int:
+        value = getattr(reason_code, "value", reason_code)
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return 0 if reason_code == 0 else 1
 
     def _record_error(self, message: str) -> None:
         with self.lock:

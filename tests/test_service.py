@@ -4,6 +4,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import warnings
 from types import SimpleNamespace
 
 from umec_agent.commands import CommandError, MAX_CODE_LENGTH, MAX_TARGET_ID_LENGTH, MAX_TEXT_LENGTH
@@ -65,6 +66,12 @@ def service(**kwargs):
     svc.state.platform_connected = True
     svc.state.platform_status = "connected"
     return svc
+
+
+def test_service_uses_supported_paho_callback_api():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        UmecAgentService(config())
 
 
 def msg(payload):
@@ -367,7 +374,7 @@ def test_delayed_platform_connect_sends_initial_inventory_and_state_without_inte
     assert svc.state.last_inventory_ts == 0
     assert svc.state.last_state_ts == 0
 
-    svc._on_platform_connect(svc.platform_client, None, {}, 0)
+    svc._on_platform_connect(svc.platform_client, None, {}, 0, None)
 
     assert [json.loads(item[1])["method"] for item in svc.platform_client.published] == ["inventory", "state"]
     assert svc.state.last_inventory_ts > 0
@@ -397,13 +404,13 @@ def test_duplicate_successful_platform_connect_does_not_resync_or_reset_cursors(
     svc.state.platform_connected = False
     svc.state.platform_status = "connecting"
 
-    svc._on_platform_connect(svc.platform_client, None, {}, 0)
+    svc._on_platform_connect(svc.platform_client, None, {}, 0, None)
     assert platform_methods(svc) == ["inventory", "state"]
     assert platform_payloads(svc)[1]["params"]["mode"] == 1
     assert svc.platform_client.subscriptions == [("tenant-a/wb-aw4otjo3-v3/p2d", 1)]
     before_tracker = svc.tracker.clone()
 
-    svc._on_platform_connect(svc.platform_client, None, {}, 0)
+    svc._on_platform_connect(svc.platform_client, None, {}, 0, None)
     svc._publish_due_messages()
 
     assert len(svc.platform_client.published) == 2
@@ -420,7 +427,7 @@ def test_failed_connack_then_success_resyncs_once_without_cursor_regression():
     svc.state.platform_status = "connecting"
     before_tracker = svc.tracker.clone()
 
-    svc._on_platform_connect(svc.platform_client, None, {}, 5)
+    svc._on_platform_connect(svc.platform_client, None, {}, 5, None)
 
     assert svc.platform_client.published == []
     assert svc.platform_client.subscriptions == []
@@ -429,7 +436,7 @@ def test_failed_connack_then_success_resyncs_once_without_cursor_regression():
     assert "platform MQTT connect failed rc=5" in svc.state.last_error
     assert svc.tracker == before_tracker
 
-    svc._on_platform_connect(svc.platform_client, None, {}, 0)
+    svc._on_platform_connect(svc.platform_client, None, {}, 0, None)
 
     assert platform_methods(svc) == ["inventory", "state"]
     assert platform_payloads(svc)[1]["params"]["mode"] == 1
@@ -452,7 +459,7 @@ def test_transient_no_conn_then_success_resyncs_once_without_cursor_regression()
     assert svc.tracker == before_tracker
 
     svc.platform_client = FakeClient()
-    svc._on_platform_connect(svc.platform_client, None, {}, 0)
+    svc._on_platform_connect(svc.platform_client, None, {}, 0, None)
 
     assert platform_methods(svc) == ["inventory", "state"]
     assert platform_payloads(svc)[1]["params"]["mode"] == 1
@@ -465,18 +472,18 @@ def test_true_platform_disconnect_reconnect_resyncs_once_per_edge():
     svc.state.platform_connected = False
     svc.state.platform_status = "connecting"
 
-    svc._on_platform_connect(svc.platform_client, None, {}, 0)
+    svc._on_platform_connect(svc.platform_client, None, {}, 0, None)
     assert platform_methods(svc) == ["inventory", "state"]
     assert platform_payloads(svc)[1]["params"]["mode"] == 1
     before_disconnect_tracker = svc.tracker.clone()
 
-    svc._on_platform_disconnect(svc.platform_client, None, 1)
+    svc._on_platform_disconnect(svc.platform_client, None, {}, 1, None)
     assert svc.state.platform_connected is False
     assert svc.state.platform_status == "disconnected"
     assert "platform MQTT disconnected rc=1" in svc.state.last_error
     assert svc.tracker == before_disconnect_tracker
 
-    svc._on_platform_connect(svc.platform_client, None, {}, 0)
+    svc._on_platform_connect(svc.platform_client, None, {}, 0, None)
     assert platform_methods(svc) == ["inventory", "state", "inventory", "state"]
     assert [item["params"]["mode"] for item in platform_payloads(svc) if item["method"] == "state"] == [1, 1]
     assert len(svc.platform_client.subscriptions) == 2
@@ -587,7 +594,7 @@ def test_local_connectivity_marks_root_state_dirty_and_controls_child_online():
     svc = service()
     seed_relay(svc)
 
-    svc._on_local_disconnect(None, None, 0)
+    svc._on_local_disconnect(None, None, {}, 0, None)
     assert svc.state.state_dirty is True
     svc._publish_state(mode=1)
     offline = json.loads(svc.platform_client.published[-1][1])
@@ -595,7 +602,7 @@ def test_local_connectivity_marks_root_state_dirty_and_controls_child_online():
     assert all(module["online"] == 0 for module in offline["params"]["modules"])
 
     svc.platform_client.published.clear()
-    svc._on_local_connect(svc.local_client, None, {}, 0)
+    svc._on_local_connect(svc.local_client, None, {}, 0, None)
     svc._publish_state(mode=1)
     online = json.loads(svc.platform_client.published[-1][1])
     assert online["params"]["device"]["online"] == 1
@@ -687,7 +694,7 @@ def test_http_save_rotates_web_token_without_changing_active_mqtt_until_restart(
         assert svc.config.inventory_interval_sec == 300
         svc.state.platform_connected = False
         svc.state.platform_status = "connecting"
-        svc._on_platform_connect(svc.platform_client, None, {}, 0)
+        svc._on_platform_connect(svc.platform_client, None, {}, 0, None)
         assert svc.platform_client.subscriptions[0] == ("tenant-a/wb-aw4otjo3-v3/p2d", 1)
         assert svc.platform_client.published[-1][0] == "tenant-a/wb-aw4otjo3-v3/d2p"
 
