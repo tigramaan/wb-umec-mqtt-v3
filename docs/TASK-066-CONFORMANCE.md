@@ -1,9 +1,8 @@
 # TASK-066 HomeUI Extension Conformance Notes
 
-This implementation is repo-only. It does not deploy to, restart, or mutate a
-physical WirenBoard controller.
-
-Release validation targets package version `0.2.11`.
+Release validation targets package version `0.2.11`. These notes include
+sanitized completed live evidence; this documentation update itself does not
+deploy, restart, or mutate controller, MQTT, or OpenRemote state.
 
 ## HomeUI Extension
 
@@ -116,6 +115,25 @@ Release validation targets package version `0.2.11`.
   non-systemd and chroot installs remain configurable and can be diagnosed by
   the operator.
 
+## Completed Live Conformance Evidence
+
+- A single `wb-umec-mqtt-v3-agent_0.2.11_all.deb` was installed through Debug
+  USB SSH on the physical WirenBoard as an upgrade from `0.2.10`. The installed
+  artifact SHA-256 matched
+  `c2eafc727398741f91260025a8e88ddba64992fa9dc0da1da09f204e5e782f31`.
+- The agent service restarted successfully, is active, and its HomeUI Unix
+  socket exists. The installed entry bundle has no `local_mqtt`, `localHost`,
+  or `localPort` terms, and no public `:8088` UI was introduced.
+- Following the current `c3919e6` code check, the restarted bridge reported
+  ready with ingest, publisher, OpenRemote MQTT, and OpenRemote HTTP connected.
+- Read-only OpenRemote evidence confirms that the provisioned PLC root is a
+  parent of separate present/online ThingAsset children: `WB-MSW v.4 137`
+  (`WB-MSWv4`), `ADCs` (`wb-adc`), `wb-gpio`, and `CHINT DDSU666`
+  (`wb-modbus-0-0`). Retained historical service children are missing/offline,
+  as required by the new default service policy.
+- The root has no module-prefixed telemetry. Active ADC `sensor_v3_3` has a
+  value, freshness, timestamps, and readable history.
+
 ## Operator Installation / Установка оператором
 
 When the UMEC/WB APT source provides the declared dependencies, installation is
@@ -142,7 +160,10 @@ solver and breaks Debian upgrade/rollback and package ownership. / Встрое�
   `CHINT DDSU666`, full refresh semantics, timestamps, `r`/`p` availability,
   preserved last-good values, socket API, role guards, redaction, package
   manifest, and setup behavior.
-- Physical acceptance still remains for `0.2.11`: install during an approved
-  maintenance window and verify live OpenRemote value/status mapping. This
-  repository task does not deploy, restart the controller, or change
-  credentials.
+- Automated browser access to the real HomeUI page at desktop and mobile sizes
+  is blocked by its enterprise-network policy, so visual acceptance is not
+  passed. Manually open the native WirenBoard HomeUI, use the UMEC MQTT v3 menu
+  item, and confirm no local-MQTT controls, verified role behavior, RU/EN
+  layout, and module toggle interaction.
+- The completed package, service, bridge, and read-only OpenRemote evidence does
+  not complete the full objective or TASK-067.

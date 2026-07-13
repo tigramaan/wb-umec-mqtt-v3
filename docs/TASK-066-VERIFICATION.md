@@ -1,8 +1,8 @@
 # TASK-066 0.2.11 Verification
 
-Verification date: 2026-07-13 UTC. Scope is repository-only; no controller
-deployment, service restart, credential change, or production MQTT traffic was
-performed.
+Verification date: 2026-07-13 UTC. This record combines repository checks with
+sanitized completed live evidence for package `0.2.11`. This documentation
+update performs no controller, service, MQTT, or OpenRemote mutation.
 
 ## Result
 
@@ -25,6 +25,25 @@ performed.
   `all`, the v3 service/launcher, and the trusted HomeUI extension. No legacy v1
   runtime, public TCP UI, or fallback transport was added.
 
+## Completed Live Evidence
+
+- One `wb-umec-mqtt-v3-agent_0.2.11_all.deb` was installed on the physical
+  WirenBoard through Debug USB SSH, upgrading `0.2.10`. Its installed SHA-256
+  matched the release verification value below.
+- The agent service restarted successfully and is active. Its HomeUI Unix
+  socket exists.
+- The installed entry bundle contains none of `local_mqtt`, `localHost`, or
+  `localPort`. No public `:8088` UI was introduced.
+- After the current `c3919e6` code check, the bridge was restarted and reported
+  ready, with ingest, publisher, OpenRemote MQTT, and OpenRemote HTTP connected.
+- Read-only live OpenRemote evidence shows the provisioned PLC root as a parent
+  with separate present/online ThingAsset children: `WB-MSW v.4 137`
+  (`WB-MSWv4`), `ADCs` (`wb-adc`), `wb-gpio`, and `CHINT DDSU666`
+  (`wb-modbus-0-0`). Historical service child assets remain retained but are
+  missing/offline under the new default service policy.
+- The root has no module-prefixed telemetry. Active ADC `sensor_v3_3` has a
+  value, freshness, timestamps, and readable history.
+
 ## Release Change
 
 - HomeUI no longer renders or submits local MQTT host/port fields.
@@ -44,8 +63,9 @@ Two consecutive deterministic builds produced the same SHA-256.
 
 ## Remaining Real Limitation
 
-Physical verification of `0.2.11` remains for an approved deployment window:
-confirm the live controller's complete retained topic set and OpenRemote's
-rendering of preserved values with active `device_failure`, `device_stale`,
-`sensor_disconnected`, and `sensor_stale` states. This task intentionally did
-not deploy the package.
+Visual acceptance in the real HomeUI page at desktop and mobile sizes could
+not be performed by the automated browser because of its enterprise-network
+policy; it is not passed. The remaining manual check is: open the native
+WirenBoard HomeUI, use the UMEC MQTT v3 menu item, and confirm no local-MQTT
+controls, verified role behavior, RU/EN layout, and module toggle interaction.
+This evidence does not complete the full objective or TASK-067.
