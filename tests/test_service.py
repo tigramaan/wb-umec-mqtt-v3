@@ -170,8 +170,10 @@ def msg(payload):
 
 
 def seed_relay(svc):
+    svc.snapshot.update_topic("/devices/dev-a/meta/driver", "modbus")
     svc.snapshot.update_topic("/devices/dev-a/controls/Relay/meta/readonly", "false")
     svc.snapshot.update_topic("/devices/dev-a/controls/Relay", "0")
+    svc.snapshot.update_topic("/devices/dev-b/meta/driver", "modbus")
     svc.snapshot.update_topic("/devices/dev-b/controls/Relay/meta/readonly", "false")
     svc.snapshot.update_topic("/devices/dev-b/controls/Relay", "0")
 

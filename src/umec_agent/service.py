@@ -20,7 +20,7 @@ except ImportError as exc:  # pragma: no cover - startup guard
 from .commands import CommandError, P2dAction, PlatformResponse, parse_platform_payload
 from .config import DEFAULT_CONFIG_PATH, DEFAULT_SECRET_PATH, AgentConfig, load_config
 from .http import UmecHomeUiSocketServer
-from .local_wb import WirenBoardSnapshot
+from .local_wb import SERVICE_DEVICES, WirenBoardSnapshot
 from .protocol import (
     MessageIds,
     StateTracker,
@@ -443,7 +443,7 @@ class UmecAgentService:
             self.config = config
             self.snapshot.ignored_devices = set(config.ignored_devices)
             self.snapshot.include_virtual_devices = config.include_virtual_devices
-            self.snapshot.service_devices = set(config.service_devices)
+            self.snapshot.service_devices = set(SERVICE_DEVICES).union(config.service_devices)
             self.snapshot.max_modules = config.max_modules
             self.snapshot.max_controls_per_module = config.max_controls_per_module
             self.state.inventory_dirty = True

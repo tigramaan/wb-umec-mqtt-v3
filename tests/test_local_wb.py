@@ -2,6 +2,33 @@ from umec_agent.config import ModulePolicy
 from umec_agent.local_wb import WirenBoardSnapshot, coerce_payload, stable_code
 
 
+MISCLASSIFIED_SERVICE_IDS = (
+    "alarms",
+    "buzzer",
+    "codex_exec",
+    "codex_patch_service",
+    "hwmon",
+    "knx",
+    "metrics",
+    "power_status",
+    "system__networks__eth0",
+    "system__networks__wlan0",
+    "system__wb_cloud_agent__status",
+    "wbrules",
+)
+
+
+def add_readonly_control(snapshot, device_id, *, driver=None, device_type=None, name=None):
+    if driver is not None:
+        snapshot.update_topic(f"/devices/{device_id}/meta/driver", driver)
+    if device_type is not None:
+        snapshot.update_topic(f"/devices/{device_id}/meta/device_type", device_type)
+    if name is not None:
+        snapshot.update_topic(f"/devices/{device_id}/meta/name", name)
+    snapshot.update_topic(f"/devices/{device_id}/controls/Status/meta/readonly", "true")
+    snapshot.update_topic(f"/devices/{device_id}/controls/Status", "1")
+
+
 def test_stable_code_normalizes_wb_names():
     assert stable_code("WB-MSW v4 / Temperature") == "wb_msw_v4_temperature"
 
@@ -39,8 +66,63 @@ def test_service_devices_are_discovered_but_not_published_by_default():
     snapshot.update_topic("/devices/wbrules/controls/Rule engine", "1")
     snapshot.update_topic("/devices/ignored_virtual_device/controls/Status", "ok")
 
-    assert [device.id for device in snapshot.discovered_devices()] == ["system"]
+    assert [device.id for device in snapshot.discovered_devices()] == ["system", "wbrules"]
     assert snapshot.module_devices(ModulePolicy()) == []
     assert [device.id for device in snapshot.module_devices(ModulePolicy(overrides={"system": True}))] == ["system"]
     assert snapshot.module_summaries(ModulePolicy())[0]["type"] == "service"
     assert snapshot.module_summaries(ModulePolicy())[0]["published"] is False
+
+
+def test_observed_service_and_virtual_devices_are_not_physical_or_published_by_default():
+    snapshot = WirenBoardSnapshot()
+    for device_id in MISCLASSIFIED_SERVICE_IDS:
+        add_readonly_control(snapshot, device_id, driver="virtual" if device_id == "wbrules" else None)
+
+    summaries = {item["stableId"]: item for item in snapshot.module_summaries(ModulePolicy())}
+
+    assert set(summaries) == set(MISCLASSIFIED_SERVICE_IDS)
+    assert all(item["type"] == "service" for item in summaries.values())
+    assert all(item["published"] is False for item in summaries.values())
+    assert snapshot.module_devices(ModulePolicy()) == []
+
+
+def test_unknown_or_unstructured_devices_are_other_and_default_off():
+    snapshot = WirenBoardSnapshot(include_virtual_devices=True)
+    add_readonly_control(snapshot, "unstructured-device")
+    add_readonly_control(snapshot, "virtual-scratch", driver="virtual")
+
+    summaries = {item["stableId"]: item for item in snapshot.module_summaries(ModulePolicy())}
+
+    assert summaries["unstructured-device"]["type"] == "other"
+    assert summaries["unstructured-device"]["published"] is False
+    assert summaries["virtual-scratch"]["type"] == "other"
+    assert summaries["virtual-scratch"]["published"] is False
+
+
+def test_hardware_devices_publish_by_default_and_overrides_win():
+    snapshot = WirenBoardSnapshot()
+    add_readonly_control(snapshot, "wb-msw-v4_137", name="WB-MSWv4 #137")
+    add_readonly_control(snapshot, "wb-gpio")
+    add_readonly_control(snapshot, "wb-adc")
+    add_readonly_control(snapshot, "serial-relay", driver="modbus")
+    add_readonly_control(snapshot, "metrics")
+
+    summaries = {item["stableId"]: item for item in snapshot.module_summaries(ModulePolicy())}
+
+    assert set(summaries) == {"metrics", "serial-relay", "wb-adc", "wb-gpio", "wb-msw-v4_137"}
+    assert summaries["metrics"]["type"] == "service"
+    assert summaries["metrics"]["published"] is False
+    assert all(item["type"] == "physical" for key, item in summaries.items() if key != "metrics")
+    assert all(item["published"] is True for key, item in summaries.items() if key != "metrics")
+    assert [device.id for device in snapshot.module_devices(ModulePolicy(overrides={"wb-gpio": False}))] == [
+        "serial-relay",
+        "wb-adc",
+        "wb-msw-v4_137",
+    ]
+    assert [device.id for device in snapshot.module_devices(ModulePolicy(overrides={"metrics": True}))] == [
+        "metrics",
+        "serial-relay",
+        "wb-adc",
+        "wb-gpio",
+        "wb-msw-v4_137",
+    ]

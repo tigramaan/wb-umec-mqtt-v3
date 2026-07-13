@@ -3,7 +3,7 @@
 This implementation is repo-only. It does not deploy to, restart, or mutate a
 physical WirenBoard controller.
 
-Release validation targets package version `0.2.0`, a strict upgrade from the
+Release validation targets package version `0.2.1`, a strict upgrade from the
 currently deployed `0.1.1` package.
 
 ## HomeUI Extension
@@ -45,23 +45,33 @@ currently deployed `0.1.1` package.
 
 ## Module Publication
 
-- Real WB physical devices publish by default.
-- Known service devices such as `system` and `network` are discovered for the
-  table but are not published unless explicitly enabled.
-- Other virtual or unknown entities are off by default.
+- Real WB physical devices publish by default. Physical means controller
+  built-in I/O (`wb-gpio`, `wb-adc`) or real serial/Modbus hardware identified
+  by WB driver/type/name/id facts, such as `WB-MSWv4 #137`.
+- Known service devices such as `system`, `network`, `alarms`, `buzzer`,
+  `hwmon`, `knx`, `metrics`, `power_status`, `wbrules`, `codex_exec`,
+  `codex_patch_service`, `system__networks__*`, and
+  `system__wb_cloud_agent__*` are discovered for the table but are not
+  published unless explicitly enabled.
+- Other virtual or unknown entities are classified as `other` and are off by
+  default when hardware evidence is insufficient.
 - The actual inventory, state, and command map use the same policy, so disabled
   modules are absent from inventory/state and cannot receive commands through
   the bridge.
+- Existing module-policy overrides and legacy `selected_modules` migration
+  overrides are preserved and still win over defaults. On upgrade to `0.2.1`,
+  previously auto-published service or unknown modules are excluded from new
+  inventory unless explicitly overridden on.
 - Existing OpenRemote children are not deleted by this agent. After inventory
   excludes a module, the bridge can naturally mark stale children missing or
-  offline.
+  offline while retaining history.
 
 ## Package
 
 - The package depends on `wb-mqtt-homeui (>= 2.238.0)` and
   `wb-homeui-backend (>= 2.238.0)`, the conservative dependency selected from
   the trusted HomeUI fork packaging available during implementation.
-- The built artifact is `wb-umec-mqtt-v3-agent_0.2.0_all.deb`; do not publish
+- The built artifact is `wb-umec-mqtt-v3-agent_0.2.1_all.deb`; do not publish
   this HomeUI extension package as `0.1.1`.
 - No fallback public port or standalone admin UI is installed.
 - The systemd unit creates `/run/wb-umec-mqtt-v3-agent` for the socket.

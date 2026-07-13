@@ -12,7 +12,44 @@ from .config import ModulePolicy
 CONTROL_VALUE_RE = re.compile(r"^/devices/([^/]+)/controls/([^/]+)$")
 CONTROL_META_RE = re.compile(r"^/devices/([^/]+)/controls/([^/]+)/meta/([^/]+)$")
 DEVICE_META_RE = re.compile(r"^/devices/([^/]+)/meta/([^/]+)$")
-SERVICE_DEVICES = frozenset(("system", "network"))
+SERVICE_DEVICES = frozenset(
+    (
+        "alarms",
+        "buzzer",
+        "codex_exec",
+        "codex_patch_service",
+        "hwmon",
+        "knx",
+        "metrics",
+        "network",
+        "power_status",
+        "system",
+        "wbrules",
+    )
+)
+SERVICE_DEVICE_PREFIXES = ("system__",)
+BUILTIN_PHYSICAL_DEVICES = frozenset(("wb-adc", "wb-gpio"))
+PHYSICAL_DRIVERS = frozenset(
+    (
+        "modbus",
+        "serial",
+        "wb-adc",
+        "wb-gpio",
+        "wb-modbus",
+        "wb-mqtt-serial",
+        "wb-mqtt-serial-client",
+    )
+)
+SERVICE_DRIVERS = frozenset(
+    (
+        "knx",
+        "virtual",
+        "wb-cloud-agent",
+        "wb-rules",
+        "wbrules",
+    )
+)
+WB_SERIAL_DEVICE_RE = re.compile(r"^wb-[a-z0-9]+(?:-[a-z0-9]+)*_\d+$")
 
 
 class SnapshotError(ValueError):
@@ -141,12 +178,32 @@ class DeviceState:
         return stable_code(str(self.meta.get("device_type") or self.meta.get("hw") or self.id))
 
     def discovery_type(self, service_devices: set[str]) -> str:
-        if self.id in service_devices:
+        device_id = self.id.lower()
+        driver = str(self.meta.get("driver") or "").strip().lower()
+        device_type = str(self.meta.get("device_type") or "").strip().lower()
+        hw = str(self.meta.get("hw") or "").strip().lower()
+        name = self.display_name().strip().lower()
+
+        configured_services = {item.lower() for item in service_devices}
+        if device_id in configured_services or any(device_id.startswith(prefix) for prefix in SERVICE_DEVICE_PREFIXES):
             return "service"
-        driver = str(self.meta.get("driver") or "").lower()
-        if driver == "virtual":
+        if driver in SERVICE_DRIVERS:
+            if device_id in SERVICE_DEVICES or any(device_id.startswith(prefix) for prefix in SERVICE_DEVICE_PREFIXES):
+                return "service"
             return "other"
-        return "physical"
+        if device_id in BUILTIN_PHYSICAL_DEVICES:
+            return "physical"
+        if driver in PHYSICAL_DRIVERS:
+            return "physical"
+        if WB_SERIAL_DEVICE_RE.match(device_id) and (
+            not driver
+            or driver in PHYSICAL_DRIVERS
+            or device_type.startswith("wb-")
+            or hw.startswith("wb-")
+            or name.startswith("wb-")
+        ):
+            return "physical"
+        return "other"
 
 
 class WirenBoardSnapshot:
@@ -162,7 +219,7 @@ class WirenBoardSnapshot:
         self.devices: dict[str, DeviceState] = {}
         self.ignored_devices = set(ignored_devices)
         self.include_virtual_devices = include_virtual_devices
-        self.service_devices = set(service_devices)
+        self.service_devices = set(SERVICE_DEVICES).union(service_devices)
         self.max_modules = max_modules
         self.max_controls_per_module = max_controls_per_module
         self.inventory_dirty = True

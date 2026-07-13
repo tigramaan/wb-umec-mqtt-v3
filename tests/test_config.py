@@ -98,3 +98,30 @@ def test_config_merges_local_and_web_secrets(tmp_path):
     assert config.local_mqtt.password == "local-secret"
     assert config.web.socket_path == "/run/test/homeui.sock"
     assert "web-secret" not in json.dumps(redacted_config(config))
+
+
+def test_module_policy_overrides_and_legacy_selected_modules_are_preserved(tmp_path):
+    public = tmp_path / "config.json"
+    secret = tmp_path / "secret.json"
+    secret.write_text("{}", encoding="utf-8")
+    base = {"platform": {"host": "iot.umec.space", "tenant": "tenant-a", "device_id": "wb"}}
+
+    public.write_text(json.dumps({**base, "selected_modules": ["metrics", "wb-gpio"]}), encoding="utf-8")
+    migrated = load_config(public, secret)
+    assert migrated.module_policy.overrides == {"metrics": True, "wb-gpio": True}
+
+    public.write_text(
+        json.dumps(
+            {
+                **base,
+                "module_policy": {
+                    "physical_default": True,
+                    "service_default": False,
+                    "overrides": {"metrics": True, "wb-gpio": False},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    explicit = load_config(public, secret)
+    assert explicit.module_policy.overrides == {"metrics": True, "wb-gpio": False}

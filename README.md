@@ -60,9 +60,14 @@ addressed as `/etc/umec/wb-umec-mqtt-v3-agent.secret.json` with mode `0600`. New
 are stored as crash-consistent generations under `/etc/umec` and selected by a
 single atomic current-generation pointer.
 
-By default the agent publishes physical WB devices. Controller service devices
-such as `system` and `network` are discovered for HomeUI but are not published
-unless an admin enables them. Other virtual/unknown entities are off by default.
+By default the agent publishes only devices classified as physical from WB
+metadata. Physical means controller built-in I/O (`wb-gpio`, `wb-adc`) or real
+serial/Modbus hardware identified by WB driver/type/name/id facts, such as
+`WB-MSWv4 #137`. Known service domains (`system`, `network`, `alarms`,
+`buzzer`, `hwmon`, `knx`, `metrics`, `power_status`, `wbrules`,
+`codex_exec`, `codex_patch_service`, `system__networks__*`, and
+`system__wb_cloud_agent__*`) are service type and default off. Anything with
+insufficient hardware evidence is `other` and also defaults off.
 `ignored_devices` is available for site-specific exclusions and has an empty
 default.
 
@@ -161,7 +166,7 @@ package and unit before installing this one:
 ```bash
 systemctl stop umec-agent 2>/dev/null || true
 apt-get purge umec-agent
-dpkg -i wb-umec-mqtt-v3-agent_0.2.0_all.deb
+dpkg -i wb-umec-mqtt-v3-agent_0.2.1_all.deb
 ```
 
 Configure v3 either through HomeUI at `integrations/umec-mqtt-v3` or with the
@@ -183,6 +188,12 @@ Python bytecode only from `/usr/lib/python3/dist-packages/umec_agent/__pycache__
 manual cache cleanup is not required on a clean controller. Legacy web token
 and bind-host settings are ignored during migration and are not written by new
 saves.
+Existing `module_policy.overrides` and legacy `selected_modules` migration
+overrides are preserved and still win over defaults. On upgrade to `0.2.1`,
+previously auto-published service or unknown modules are excluded from new
+inventory unless explicitly overridden on. Existing OpenRemote child assets are
+not deleted by this agent; after inventory omits them, the platform bridge can
+mark them missing/offline while retaining history.
 
 Clean-device verification:
 
@@ -238,7 +249,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.0_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.1_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes.

@@ -65,6 +65,8 @@ def test_inventory_contains_exact_deviceinfo_and_model_contract():
 
 def test_module_local_code_collision_guard_and_equal_codes_in_two_modules():
     snap = WirenBoardSnapshot()
+    snap.update_topic("/devices/dev-a/meta/driver", "modbus")
+    snap.update_topic("/devices/dev-b/meta/driver", "modbus")
     snap.update_topic("/devices/dev-a/controls/Relay 1/meta/readonly", "false")
     snap.update_topic("/devices/dev-b/controls/Relay 1/meta/readonly", "false")
 
@@ -127,6 +129,7 @@ def test_snapshot_delta_unchanged_omission_error_clear_and_module_recovery():
 
 def test_retained_value_is_not_fresh_until_non_retained_echo():
     snap = WirenBoardSnapshot()
+    snap.update_topic("/devices/dev/meta/driver", "modbus")
     snap.update_topic("/devices/dev/controls/Temp/meta/type", "temperature")
     snap.update_topic("/devices/dev/controls/Temp", "20.0", ts=100, retain=True)
     tracker = StateTracker()
@@ -169,6 +172,7 @@ def test_delta_online_transitions_are_scoped_and_unchanged_modules_omitted():
 
 def test_value_guards_for_finite_flag_and_base64():
     snap = WirenBoardSnapshot()
+    snap.update_topic("/devices/dev/meta/driver", "modbus")
     snap.update_topic("/devices/dev/controls/Flag/meta/type", "switch")
     snap.update_topic("/devices/dev/controls/Flag/meta/readonly", "true")
     snap.update_topic("/devices/dev/controls/Flag", "true")
