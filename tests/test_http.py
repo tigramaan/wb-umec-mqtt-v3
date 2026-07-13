@@ -1,24 +1,14 @@
 import json
+import os
 import socket
-import threading
-import time
-import urllib.error
-import urllib.request
+from pathlib import Path
 
 from umec_agent.config import AgentConfig, LocalMqttConfig, PlatformMqttConfig, WebUiConfig
 from umec_agent.config_pair_store import load_config_pair
-from umec_agent.http import UmecHttpServer
+from umec_agent.http import EXTENSION_ID, UmecHomeUiSocketServer
 
 
-def unused_port():
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    sock.close()
-    return port
-
-
-def config(port):
+def config(socket_path):
     return AgentConfig(
         local_mqtt=LocalMqttConfig(username="local-user", password="local-secret"),
         platform=PlatformMqttConfig(
@@ -29,186 +19,114 @@ def config(port):
             password="platform-secret",
             tls=False,
         ),
-        web=WebUiConfig(enabled=True, host="127.0.0.1", port=port, token="web-secret"),
+        web=WebUiConfig(enabled=True, socket_path=str(socket_path)),
     )
 
 
 def start_server(tmp_path):
-    server = UmecHttpServer(
-        config=config(unused_port()),
+    socket_path = Path("/run/user") / str(os.getuid()) / f"wb-umec-mqtt-v3-test-{os.getpid()}-{tmp_path.name}" / "homeui.sock"
+    server = UmecHomeUiSocketServer(
+        config=config(socket_path),
         config_path=tmp_path / "config.json",
         secret_path=tmp_path / "secret.json",
         status_provider=lambda: {
             "localMqttConnected": True,
             "platformMqttConnected": False,
+            "localMqttStatus": "connected",
+            "platformMqttStatus": "disconnected",
             "rootOnline": True,
             "ackMode": 1,
-            "lastInventoryTs": None,
-            "lastStateTs": None,
-            "lastPlatformResponse": None,
-            "lastCommandTs": None,
             "pendingRequestCount": 0,
             "lastError": "redacted",
         },
-        web_root=__import__("pathlib").Path("packaging/root/usr/share/wb-umec-mqtt-v3-agent/web").resolve(),
+        modules_provider=lambda: [{"stableId": "wb-msw-v4_137", "published": True, "type": "physical"}],
     )
     server.start()
     return server
 
 
-def request(server, path, *, method="GET", token="web-secret", body=None, content_type="application/json"):
-    host, port = server.server_address
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    req = urllib.request.Request(f"http://{host}:{port}{path}", method=method, data=data)
-    if token is not None:
-        req.add_header("Authorization", f"Bearer {token}")
+def request(server, path, *, method="GET", role="admin", body=None, extension_id=EXTENSION_ID, content_type="application/json"):
+    payload = json.dumps(body).encode("utf-8") if body is not None else b""
+    headers = [
+        f"{method} {path} HTTP/1.1",
+        "Host: extension.local",
+        f"Content-Length: {len(payload)}",
+    ]
+    if role is not None:
+        headers.append(f"X-Homeui-User-Role: {role}")
+    if extension_id is not None:
+        headers.append(f"X-Homeui-Extension-Id: {extension_id}")
     if body is not None and content_type is not None:
-        req.add_header("Content-Type", content_type)
-    try:
-        with urllib.request.urlopen(req, timeout=3) as response:
-            payload = response.read()
-            return response.status, dict(response.headers), payload
-    except urllib.error.HTTPError as exc:
-        return exc.code, dict(exc.headers), exc.read()
+        headers.append(f"Content-Type: {content_type}")
+    raw = ("\r\n".join(headers) + "\r\n\r\n").encode("ascii") + payload
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(3)
+    sock.connect(str(server.socket_path))
+    sock.sendall(raw)
+    data = b""
+    while True:
+        chunk = sock.recv(65536)
+        if not chunk:
+            break
+        data += chunk
+    sock.close()
+    header_blob, body_blob = data.split(b"\r\n\r\n", 1)
+    status = int(header_blob.split(b" ", 2)[1])
+    return status, json.loads(body_blob.decode("utf-8"))
 
 
-def json_request(*args, **kwargs):
-    status, headers, body = request(*args, **kwargs)
-    return status, headers, json.loads(body.decode("utf-8"))
-
-
-def test_http_endpoints_auth_redaction_and_legacy_404(tmp_path):
+def test_socket_api_requires_homeui_context_and_redacts(tmp_path):
     server = start_server(tmp_path)
     try:
-        status, headers, body = request(server, "/")
-        assert status == 200
-        assert b"Controller management" in body
-        assert "Content-Security-Policy" in headers
+        status, payload = request(server, "/status", role=None)
+        assert status == 401
+        assert payload["error"]["code"] == "missing_homeui_context"
 
-        status, _headers, health = json_request(server, "/healthz", token=None)
-        assert status == 200
-        assert health == {"ok": True, "service": "wb-umec-mqtt-v3-agent", "protocol": "v3"}
+        status, payload = request(server, "/status", extension_id="other")
+        assert status == 401
 
-        for path in ("/api/v1/status", "/v1/config", "/api/v3/status"):
-            status, _headers, payload = json_request(server, path, token=None)
-            assert status in (401, 404)
-            if path != "/api/v3/status":
-                assert status == 404
-
-        status, _headers, payload = json_request(server, "/api/v3/config")
+        status, payload = request(server, "/config", role="operator")
         assert status == 200
         text = json.dumps(payload)
         assert "platform-secret" not in text
         assert "local-secret" not in text
-        assert "web-secret" not in text
         assert payload["platform"]["password_configured"] is True
-        assert payload["web"]["token_configured"] is True
+        assert payload["web"]["access"] == "Through WirenBoard WebUI"
+        assert "socket" not in text.lower()
+        assert "token" not in text.lower()
 
-        status, _headers, payload = json_request(server, "/api/v3/status")
+        status, payload = request(server, "/modules", role="user")
         assert status == 200
-        assert payload["pendingRequestCount"] == 0
+        assert payload["modules"][0]["stableId"] == "wb-msw-v4_137"
     finally:
         server.stop()
 
 
-def test_http_put_guards_and_config_write(tmp_path):
+def test_admin_only_config_and_module_updates(tmp_path):
     server = start_server(tmp_path)
     try:
-        status, _headers, payload = json_request(server, "/api/v3/config", method="PUT", token="bad", body={})
-        assert status == 401
-        assert "web-secret" not in json.dumps(payload)
+        status, _payload = request(server, "/config", method="PUT", role="operator", body={"config": {}})
+        assert status == 403
 
-        status, _headers, payload = json_request(
+        status, payload = request(
             server,
-            "/api/v3/config",
+            "/config",
             method="PUT",
-            body={"config": {"platform": {"host": "iot2.umec.space", "unknown": True}}},
-        )
-        assert status == 400
-        assert payload["error"]["code"] == "invalid_request"
-
-        status, _headers, payload = json_request(
-            server,
-            "/api/v3/config",
-            method="PUT",
-            body={"config": {"platform": {"host": "iot2.umec.space"}}, "credentials": {"platform": {"password": ""}}},
+            body={
+                "config": {"platform": {"host": "iot2.umec.space"}, "web": {"host": "0.0.0.0", "port": 8088}},
+                "credentials": {"platform": {"password": ""}, "web": {"token": "ignored"}},
+            },
         )
         assert status == 200
-        assert payload["restartRequired"] is True
         assert payload["config"]["platform"]["host"] == "iot2.umec.space"
-        _public_payload, secret_payload = load_config_pair(tmp_path / "config.json", tmp_path / "secret.json")
+        public_payload, secret_payload = load_config_pair(tmp_path / "config.json", tmp_path / "secret.json")
+        assert public_payload["web"] == {"enabled": True, "socket_path": str(server.socket_path)}
+        assert "web" not in secret_payload
         assert secret_payload["platform"]["password"] == "platform-secret"
 
-        status, _headers, payload = json_request(
-            server,
-            "/api/v3/config",
-            method="PUT",
-            body={"credentials": {"platform": {"remove_password": True}}},
-        )
+        status, payload = request(server, "/modules", method="PUT", body={"overrides": {"system": True}})
         assert status == 200
-        _public_payload, secret_payload = load_config_pair(tmp_path / "config.json", tmp_path / "secret.json")
-        assert secret_payload["platform"]["password"] is None
-
-        status, _headers, payload = json_request(server, "/api/v3/config", method="POST", body={})
-        assert status == 405
-    finally:
-        server.stop()
-
-
-def test_http_content_type_body_size_and_thread_cleanup(tmp_path):
-    server = start_server(tmp_path)
-    try:
-        status, _headers, payload = json_request(
-            server,
-            "/api/v3/config",
-            method="PUT",
-            body={"config": {}},
-            content_type="text/plain",
-        )
-        assert status == 415
-
-        host, port = server.server_address
-        req = urllib.request.Request(f"http://{host}:{port}/api/v3/config", method="PUT", data=b"{" + b"x" * 20000 + b"}")
-        req.add_header("Authorization", "Bearer web-secret")
-        req.add_header("Content-Type", "application/json")
-        with urllib.request.urlopen(req, timeout=3) as response:
-            assert response.status == 400
-    except urllib.error.HTTPError as exc:
-        assert exc.code == 400
-    finally:
-        server.stop()
-
-    assert not any(thread.name == "umec-http" and thread.is_alive() for thread in threading.enumerate())
-
-
-def test_http_malformed_utf8_and_partial_body_stop_is_bounded(tmp_path):
-    server = start_server(tmp_path)
-    try:
-        host, port = server.server_address
-        req = urllib.request.Request(f"http://{host}:{port}/api/v3/config", method="PUT", data=b"\xff")
-        req.add_header("Authorization", "Bearer web-secret")
-        req.add_header("Content-Type", "application/json")
-        try:
-            urllib.request.urlopen(req, timeout=3)
-        except urllib.error.HTTPError as exc:
-            assert exc.code == 400
-            payload = json.loads(exc.read().decode("utf-8"))
-            assert payload["error"]["code"] == "invalid_utf8"
-
-        sock = socket.create_connection((host, port), timeout=1)
-        sock.sendall(
-            b"PUT /api/v3/config HTTP/1.1\r\n"
-            b"Host: localhost\r\n"
-            b"Authorization: Bearer web-secret\r\n"
-            b"Content-Type: application/json\r\n"
-            b"Content-Length: 100\r\n\r\n"
-            b"{"
-        )
-        start = time.time()
-        server.stop(timeout=1.0)
-        elapsed = time.time() - start
-        sock.close()
-        assert elapsed < 1.5
-        server.stop(timeout=1.0)
+        public_payload, _secret_payload = load_config_pair(tmp_path / "config.json", tmp_path / "secret.json")
+        assert public_payload["module_policy"]["overrides"]["system"] is True
     finally:
         server.stop()

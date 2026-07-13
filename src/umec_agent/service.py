@@ -19,7 +19,7 @@ except ImportError as exc:  # pragma: no cover - startup guard
 
 from .commands import CommandError, P2dAction, PlatformResponse, parse_platform_payload
 from .config import DEFAULT_CONFIG_PATH, DEFAULT_SECRET_PATH, AgentConfig, load_config
-from .http import DEFAULT_WEB_ROOT, UmecHttpServer
+from .http import UmecHomeUiSocketServer
 from .local_wb import WirenBoardSnapshot
 from .protocol import (
     MessageIds,
@@ -61,7 +61,6 @@ class UmecAgentService:
         *,
         config_path: Path = DEFAULT_CONFIG_PATH,
         secret_path: Path = DEFAULT_SECRET_PATH,
-        web_root: Path = DEFAULT_WEB_ROOT,
     ) -> None:
         self.config = config
         self.config_path = config_path
@@ -81,12 +80,13 @@ class UmecAgentService:
         self.local_client = self._create_mqtt_client(f"umec-local-{config.platform.device_id}")
         self.platform_client = self._create_mqtt_client(config.platform.device_id)
         self._configure_clients()
-        self.http_server = UmecHttpServer(
+        self.http_server = UmecHomeUiSocketServer(
             config=config,
             config_path=config_path,
             secret_path=secret_path,
             status_provider=self.runtime_status,
-            web_root=web_root,
+            modules_provider=self.module_summaries,
+            config_updated=self._config_updated,
         )
 
     def run(self) -> None:
@@ -289,7 +289,7 @@ class UmecAgentService:
         if not local_connected:
             raise CommandError(-32050, "local MQTT not connected")
         with self.lock:
-            command_map = self.snapshot.command_map()
+            command_map = self.snapshot.command_map(self.config.module_policy)
         publish_plan: list[tuple[str, str]] = []
         for write in action.writes:
             if write.module_id is None:
@@ -428,16 +428,32 @@ class UmecAgentService:
                 "lastPlatformResponseTs": self.state.last_platform_response_ts or None,
                 "lastCommandTs": self.state.last_command_ts or None,
                 "pendingRequestCount": len(self.state.pending_requests),
+                "moduleCount": len(self.snapshot.module_devices(self.config.module_policy)),
+                "discoveredModuleCount": len(self.snapshot.discovered_devices()),
                 "lastError": self.state.last_error,
                 "lastErrorTs": self.state.last_error_ts or None,
             }
+
+    def module_summaries(self) -> list[dict[str, Any]]:
+        with self.lock:
+            return self.snapshot.module_summaries(self.config.module_policy)
+
+    def _config_updated(self, config: AgentConfig) -> None:
+        with self.lock:
+            self.config = config
+            self.snapshot.ignored_devices = set(config.ignored_devices)
+            self.snapshot.include_virtual_devices = config.include_virtual_devices
+            self.snapshot.service_devices = set(config.service_devices)
+            self.snapshot.max_modules = config.max_modules
+            self.snapshot.max_controls_per_module = config.max_controls_per_module
+            self.state.inventory_dirty = True
+            self.state.state_dirty = True
 
     def _redact_runtime_text(self, text: str) -> str:
         redacted = text
         for secret in (
             self.config.platform.password,
             self.config.local_mqtt.password,
-            self.config.web.token,
         ):
             if secret:
                 redacted = redacted.replace(secret, "***")

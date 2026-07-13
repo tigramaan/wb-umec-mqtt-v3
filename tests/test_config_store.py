@@ -20,7 +20,7 @@ def config():
             password="platform-secret",
             tls=True,
         ),
-        web=WebUiConfig(enabled=True, host="127.0.0.1", port=8088, token="web-secret"),
+        web=WebUiConfig(enabled=True, socket_path="/run/test/homeui.sock"),
     )
 
 
@@ -36,8 +36,7 @@ def test_config_update_preserves_replaces_and_removes_credentials(tmp_path):
             "credentials": {
                 "platform": {"password": ""},
                 "local_mqtt": {"password": "new-local"},
-                "web": {"token": "new-token"},
-            },
+                },
         },
         config_path=public,
         secret_path=secret,
@@ -48,7 +47,6 @@ def test_config_update_preserves_replaces_and_removes_credentials(tmp_path):
     assert saved.platform.host == "iot2.umec.space"
     assert saved.platform.password == "platform-secret"
     assert saved.local_mqtt.password == "new-local"
-    assert saved.web.token == "new-token"
     public_generation, secret_generation = _active_generation_paths(public, secret)
     assert oct(public_generation.stat().st_mode & 0o777) == "0o644"
     assert oct(secret_generation.stat().st_mode & 0o777) == "0o600"
@@ -94,13 +92,13 @@ def test_config_update_noop_has_no_restart_or_write(tmp_path):
     assert result.restart_required is False
 
 
-def test_config_update_rejects_removing_web_token_while_enabled(tmp_path):
+def test_config_update_rejects_web_credentials(tmp_path):
     public = tmp_path / "config.json"
     secret = tmp_path / "secret.json"
-    with pytest.raises(ValueError, match="web.token"):
+    with pytest.raises(ValueError, match="unknown field"):
         apply_config_update(
             current=config(),
-            payload={"credentials": {"web": {"remove_token": True}}},
+            payload={"credentials": {"web": {"token": "bad"}}},
             config_path=public,
             secret_path=secret,
         )
@@ -172,7 +170,7 @@ def test_short_writes_loop_until_complete_bytes(tmp_path, monkeypatch):
     assert saved.platform.password == "platform-secret"
     public_payload, secret_payload = load_config_pair(public, secret)
     assert public_payload["platform"]["host"] == "iot.umec.space"
-    assert secret_payload["web"]["token"] == "web-secret"
+    assert "web" not in secret_payload
 
 
 def test_write_failure_preserves_active_generation(tmp_path, monkeypatch):
@@ -210,7 +208,7 @@ def test_pointer_selects_matching_public_and_secret_generation_only(tmp_path):
     updated = AgentConfig(
         local_mqtt=LocalMqttConfig(username="local-user", password="second-local"),
         platform=PlatformMqttConfig(host="iot2.umec.space", tenant="tenant-a", device_id="wb-aw4otjo3-v3", password="second"),
-        web=WebUiConfig(enabled=True, host="127.0.0.1", port=8088, token="second-web"),
+        web=WebUiConfig(enabled=True, socket_path="/run/test/second.sock"),
     )
     _write_config(public, secret, updated)
 
@@ -227,7 +225,7 @@ def test_corrupt_or_unsafe_pointer_and_missing_generation_fail_closed(tmp_path):
     public = tmp_path / "config.json"
     secret = tmp_path / "secret.json"
     public.write_text(json.dumps({"platform": {"host": "direct", "device_id": "direct"}}), encoding="utf-8")
-    secret.write_text(json.dumps({"web": {"token": "direct-token"}}), encoding="utf-8")
+    secret.write_text("{}", encoding="utf-8")
     pointer = pair_store._pointer_path(tmp_path, public)
     pointer.write_text(json.dumps({"generation": "../bad"}), encoding="utf-8")
 
@@ -246,9 +244,9 @@ def test_direct_layout_loads_only_when_pointer_absent(tmp_path):
         json.dumps({"platform": {"host": "iot.umec.space", "tenant": "tenant-a", "device_id": "wb-aw4otjo3-v3"}}),
         encoding="utf-8",
     )
-    secret.write_text(json.dumps({"web": {"token": "direct-token"}}), encoding="utf-8")
+    secret.write_text("{}", encoding="utf-8")
 
-    assert load_config(public, secret).web.token == "direct-token"
+    assert load_config(public, secret).web.socket_path == "/run/wb-umec-mqtt-v3-agent/homeui.sock"
 
 
 def test_directory_fsyncs_are_not_swallowed(tmp_path, monkeypatch):
@@ -318,7 +316,7 @@ def _write_config(public, secret, value):
                 "ca_file": value.platform.ca_file,
                 "insecure_tls": value.platform.insecure_tls,
             },
-            "web": {"enabled": value.web.enabled, "host": value.web.host, "port": value.web.port},
+            "web": {"enabled": value.web.enabled, "socket_path": value.web.socket_path},
             "inventory_interval_sec": value.inventory_interval_sec,
             "state_interval_sec": value.state_interval_sec,
             "include_virtual_devices": value.include_virtual_devices,
@@ -335,7 +333,6 @@ def _write_config(public, secret, value):
         {
             "platform": {"username": value.platform.username, "password": value.platform.password},
             "local_mqtt": {"username": value.local_mqtt.username, "password": value.local_mqtt.password},
-            "web": {"token": value.web.token},
         },
         0o600,
     )

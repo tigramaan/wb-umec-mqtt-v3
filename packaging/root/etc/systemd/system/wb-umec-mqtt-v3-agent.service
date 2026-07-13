@@ -10,6 +10,9 @@ Restart=always
 RestartSec=5
 User=root
 Group=root
+RuntimeDirectory=wb-umec-mqtt-v3-agent
+RuntimeDirectoryMode=0750
+UMask=0007
 NoNewPrivileges=true
 
 [Install]

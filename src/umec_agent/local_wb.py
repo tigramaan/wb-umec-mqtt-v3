@@ -6,6 +6,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from .config import ModulePolicy
+
 
 CONTROL_VALUE_RE = re.compile(r"^/devices/([^/]+)/controls/([^/]+)$")
 CONTROL_META_RE = re.compile(r"^/devices/([^/]+)/controls/([^/]+)/meta/([^/]+)$")
@@ -135,6 +137,17 @@ class DeviceState:
     def display_name(self) -> str:
         return self.title or self.id
 
+    def model_code(self) -> str:
+        return stable_code(str(self.meta.get("device_type") or self.meta.get("hw") or self.id))
+
+    def discovery_type(self, service_devices: set[str]) -> str:
+        if self.id in service_devices:
+            return "service"
+        driver = str(self.meta.get("driver") or "").lower()
+        if driver == "virtual":
+            return "other"
+        return "physical"
+
 
 class WirenBoardSnapshot:
     def __init__(
@@ -196,7 +209,7 @@ class WirenBoardSnapshot:
             return changed
         return False
 
-    def module_devices(self) -> list[DeviceState]:
+    def discovered_devices(self) -> list[DeviceState]:
         result: list[DeviceState] = []
         for device in self.devices.values():
             if device.id in self.ignored_devices:
@@ -213,9 +226,50 @@ class WirenBoardSnapshot:
             raise SnapshotError("snapshot exceeds max_modules")
         return sorted(result, key=lambda item: item.id)
 
-    def command_map(self) -> dict[tuple[str | None, str], tuple[str, str, str]]:
+    def module_devices(self, policy: ModulePolicy | None = None) -> list[DeviceState]:
+        devices = self.discovered_devices()
+        if policy is None:
+            return devices
+        return [device for device in devices if self.is_published(device, policy)]
+
+    def excluded_devices(self, policy: ModulePolicy | None = None) -> list[DeviceState]:
+        if policy is None:
+            return []
+        return [device for device in self.discovered_devices() if not self.is_published(device, policy)]
+
+    def module_summaries(self, policy: ModulePolicy | None = None) -> list[dict[str, Any]]:
+        result = []
+        for device in self.discovered_devices():
+            discovery_type = device.discovery_type(self.service_devices)
+            result.append(
+                {
+                    "id": device.id,
+                    "stableId": device.id,
+                    "name": device.display_name(),
+                    "model": device.model_code(),
+                    "type": discovery_type,
+                    "rawType": str(device.meta.get("device_type") or device.meta.get("driver") or "device"),
+                    "online": bool(device.online),
+                    "published": True if policy is None else self.is_published(device, policy),
+                    "controlCount": len(device.controls),
+                }
+            )
+        return result
+
+    def is_published(self, device: DeviceState, policy: ModulePolicy) -> bool:
+        override = policy.overrides.get(device.id)
+        if override is not None:
+            return override
+        discovery_type = device.discovery_type(self.service_devices)
+        if discovery_type == "physical":
+            return policy.physical_default
+        if discovery_type == "service":
+            return policy.service_default
+        return False
+
+    def command_map(self, policy: ModulePolicy | None = None) -> dict[tuple[str | None, str], tuple[str, str, str]]:
         mapping: dict[tuple[str | None, str], tuple[str, str, str]] = {}
-        for device in self.module_devices():
+        for device in self.module_devices(policy):
             for control in device.controls.values():
                 if control.is_parameter:
                     mapping[(device.id, control.code)] = (device.id, control.control_id, "parameter")

@@ -37,9 +37,14 @@ class PlatformMqttConfig:
 @dataclass(frozen=True)
 class WebUiConfig:
     enabled: bool = True
-    host: str = "0.0.0.0"
-    port: int = 8088
-    token: str | None = None
+    socket_path: str = "/run/wb-umec-mqtt-v3-agent/homeui.sock"
+
+
+@dataclass(frozen=True)
+class ModulePolicy:
+    physical_default: bool = True
+    service_default: bool = False
+    overrides: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -52,6 +57,7 @@ class AgentConfig:
     include_virtual_devices: bool = False
     ignored_devices: tuple[str, ...] = field(default_factory=tuple)
     service_devices: tuple[str, ...] = field(default=("system", "network"))
+    module_policy: ModulePolicy = field(default_factory=ModulePolicy)
     max_modules: int = 256
     max_controls_per_module: int = 512
     max_pending_requests: int = 128
@@ -91,13 +97,7 @@ def _merge_secret(config: dict[str, Any], secret: dict[str, Any]) -> dict[str, A
         raise ValueError("secret local_mqtt section must be an object")
     local_mqtt.update({k: v for k, v in secret_local.items() if v is not None})
     merged["local_mqtt"] = local_mqtt
-    web = dict(merged.get("web") or {})
-    secret_web = secret.get("web") or {}
-    if not isinstance(secret_web, dict):
-        raise ValueError("secret web section must be an object")
-    if secret_web.get("token") is not None:
-        web["token"] = secret_web["token"]
-    merged["web"] = web
+    merged["web"] = dict(merged.get("web") or {})
     return merged
 
 
@@ -122,15 +122,18 @@ def redacted_config(config: AgentConfig) -> dict[str, Any]:
         },
         "web": {
             "enabled": config.web.enabled,
-            "host": config.web.host,
-            "port": config.web.port,
-            "token_configured": bool(config.web.token),
+            "access": "homeui",
         },
         "inventory_interval_sec": config.inventory_interval_sec,
         "state_interval_sec": config.state_interval_sec,
         "include_virtual_devices": config.include_virtual_devices,
         "ignored_devices": list(config.ignored_devices),
         "service_devices": list(config.service_devices),
+        "module_policy": {
+            "physical_default": config.module_policy.physical_default,
+            "service_default": config.module_policy.service_default,
+            "overrides": dict(sorted(config.module_policy.overrides.items())),
+        },
         "limits": {
             "max_modules": config.max_modules,
             "max_controls_per_module": config.max_controls_per_module,
@@ -189,12 +192,8 @@ def load_config_from_raw(public: dict[str, Any], secret: dict[str, Any] | None =
     )
     web = WebUiConfig(
         enabled=_bool(web_raw.get("enabled", True), "web.enabled"),
-        host=_bind_host(web_raw.get("host", "0.0.0.0"), "web.host"),
-        port=_port(web_raw.get("port", 8088), "web.port"),
-        token=_optional_secret_string(web_raw.get("token"), "web.token"),
+        socket_path=_run_socket_path(web_raw.get("socket_path", "/run/wb-umec-mqtt-v3-agent/homeui.sock"), "web.socket_path"),
     )
-    if web.enabled and not web.token:
-        raise ValueError("web.token is required when web.enabled is true")
 
     ignored = raw.get("ignored_devices")
     if ignored is None:
@@ -212,6 +211,8 @@ def load_config_from_raw(public: dict[str, Any], secret: dict[str, Any] | None =
     else:
         raise ValueError("service_devices must be a string array")
 
+    module_policy = _module_policy(raw)
+
     return AgentConfig(
         local_mqtt=local_mqtt,
         platform=platform,
@@ -221,6 +222,7 @@ def load_config_from_raw(public: dict[str, Any], secret: dict[str, Any] | None =
         include_virtual_devices=_bool(raw.get("include_virtual_devices", False), "include_virtual_devices"),
         ignored_devices=ignored_tuple,
         service_devices=service_tuple,
+        module_policy=module_policy,
         max_modules=_positive_int(raw.get("max_modules", 256), "max_modules", 4096),
         max_controls_per_module=_positive_int(raw.get("max_controls_per_module", 512), "max_controls_per_module", 4096),
         max_pending_requests=_positive_int(raw.get("max_pending_requests", 128), "max_pending_requests", 4096),
@@ -246,14 +248,18 @@ def public_config_payload(config: AgentConfig) -> dict[str, Any]:
         },
         "web": {
             "enabled": config.web.enabled,
-            "host": config.web.host,
-            "port": config.web.port,
+            "socket_path": config.web.socket_path,
         },
         "inventory_interval_sec": config.inventory_interval_sec,
         "state_interval_sec": config.state_interval_sec,
         "include_virtual_devices": config.include_virtual_devices,
         "ignored_devices": list(config.ignored_devices),
         "service_devices": list(config.service_devices),
+        "module_policy": {
+            "physical_default": config.module_policy.physical_default,
+            "service_default": config.module_policy.service_default,
+            "overrides": dict(sorted(config.module_policy.overrides.items())),
+        },
         "max_modules": config.max_modules,
         "max_controls_per_module": config.max_controls_per_module,
         "max_pending_requests": config.max_pending_requests,
@@ -271,9 +277,6 @@ def secret_config_payload(config: AgentConfig) -> dict[str, Any]:
         "local_mqtt": {
             "username": config.local_mqtt.username,
             "password": config.local_mqtt.password,
-        },
-        "web": {
-            "token": config.web.token,
         },
     }
 
@@ -331,9 +334,36 @@ def _identifier(value: Any, field: str, *, allow_dot: bool = False) -> str:
     return value
 
 
-def _bind_host(value: Any, field: str) -> str:
-    if not isinstance(value, str) or not value or len(value) > 255 or "/" in value:
-        raise ValueError(f"{field} must be a non-empty bounded bind host")
-    if value.strip() != value:
-        raise ValueError(f"{field} must not contain surrounding whitespace")
+def _run_socket_path(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.startswith("/run/") or len(value) > 255:
+        raise ValueError(f"{field} must be an absolute /run socket path")
+    if "\x00" in value or "://" in value or ".." in value.split("/"):
+        raise ValueError(f"{field} must be a local Unix socket path")
+    if value.endswith("/"):
+        raise ValueError(f"{field} must name a socket file")
     return value
+
+
+def _module_policy(raw: dict[str, Any]) -> ModulePolicy:
+    policy_raw = raw.get("module_policy")
+    legacy_selected = raw.get("selected_modules")
+    if policy_raw is None:
+        overrides = {}
+        if isinstance(legacy_selected, list) and all(isinstance(item, str) for item in legacy_selected):
+            overrides = {item: True for item in legacy_selected}
+        elif legacy_selected is not None:
+            raise ValueError("selected_modules must be a string array or null")
+        return ModulePolicy(overrides=overrides)
+    if not isinstance(policy_raw, dict):
+        raise ValueError("module_policy must be an object")
+    unknown = sorted(set(policy_raw) - {"physical_default", "service_default", "overrides"})
+    if unknown:
+        raise ValueError(f"module_policy contains unknown field: {unknown[0]}")
+    overrides_raw = policy_raw.get("overrides", {})
+    if not isinstance(overrides_raw, dict) or not all(isinstance(k, str) and isinstance(v, bool) for k, v in overrides_raw.items()):
+        raise ValueError("module_policy.overrides must be a boolean object")
+    return ModulePolicy(
+        physical_default=_bool(policy_raw.get("physical_default", True), "module_policy.physical_default"),
+        service_default=_bool(policy_raw.get("service_default", False), "module_policy.service_default"),
+        overrides=dict(sorted(overrides_raw.items())),
+    )

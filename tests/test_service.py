@@ -1,10 +1,10 @@
 import json
+import os
 import socket
 import threading
 import time
-import urllib.error
-import urllib.request
 import warnings
+from pathlib import Path
 from types import SimpleNamespace
 
 from umec_agent.commands import CommandError, MAX_CODE_LENGTH, MAX_TARGET_ID_LENGTH, MAX_TEXT_LENGTH
@@ -621,36 +621,36 @@ def test_non_success_platform_publish_rc_remains_explicit_error():
 
 
 def test_webui_health_and_status_remain_available_while_platform_connecting(tmp_path):
+    socket_path = _socket_path(tmp_path)
     svc = UmecAgentService(
-        config(web=WebUiConfig(enabled=True, host="127.0.0.1", port=0, token="web-token")),
+        config(web=WebUiConfig(enabled=True, socket_path=str(socket_path))),
         config_path=tmp_path / "config.json",
         secret_path=tmp_path / "secret.json",
-        web_root=__import__("pathlib").Path("packaging/root/usr/share/wb-umec-mqtt-v3-agent/web").resolve(),
     )
     svc.local_client = FakeClient()
     svc.platform_client = FakeClient()
     svc._connect_clients()
     svc.http_server.start()
     try:
-        status, payload = _http_json(svc.http_server, "/healthz", token=None)
+        status, payload = _http_json(svc.http_server, "/healthz", role=None)
         assert status == 200
         assert payload["protocol"] == "v3"
 
-        status, payload = _http_json(svc.http_server, "/api/v3/status", token="web-token")
+        status, payload = _http_json(svc.http_server, "/status")
         assert status == 200
         assert payload["platformMqttConnected"] is False
         assert payload["platformMqttStatus"] == "connecting"
-        assert "web-token" not in json.dumps(payload)
+        assert "token" not in json.dumps(payload).lower()
     finally:
         svc.http_server.stop()
 
 
 def test_service_starts_and_stops_http_thread_with_existing_lifecycle(tmp_path):
+    socket_path = _socket_path(tmp_path)
     svc = UmecAgentService(
-        config(web=WebUiConfig(enabled=True, host="127.0.0.1", port=0, token="web-token")),
+        config(web=WebUiConfig(enabled=True, socket_path=str(socket_path))),
         config_path=tmp_path / "config.json",
         secret_path=tmp_path / "secret.json",
-        web_root=__import__("pathlib").Path("packaging/root/usr/share/wb-umec-mqtt-v3-agent/web").resolve(),
     )
     svc.local_client = FakeClient()
     svc.platform_client = FakeClient()
@@ -659,15 +659,15 @@ def test_service_starts_and_stops_http_thread_with_existing_lifecycle(tmp_path):
     thread.start()
     try:
         deadline = time.time() + 3
-        while svc.http_server.server_address is None and time.time() < deadline:
+        while not socket_path.exists() and time.time() < deadline:
             time.sleep(0.01)
-        assert svc.http_server.server_address is not None
+        assert socket_path.exists()
     finally:
         svc.stop()
         thread.join(5)
 
     assert not thread.is_alive()
-    assert not any(item.name == "umec-http" and item.is_alive() for item in threading.enumerate())
+    assert not any(item.name == "wb-umec-mqtt-v3-homeui" and item.is_alive() for item in threading.enumerate())
 
 
 def test_local_echo_produces_state_delta_application_evidence():
@@ -724,27 +724,37 @@ def test_failed_state_publish_does_not_commit_tracker_and_retry_contains_delta()
     assert module["parameters"] == [{"code": "relay", "str": "1"}]
 
 
-def _http_json(server, path, *, method="GET", token="old-token", body=None):
-    host, port = server.server_address
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    req = urllib.request.Request(f"http://{host}:{port}{path}", method=method, data=data)
-    req.add_header("Authorization", f"Bearer {token}")
+def _http_json(server, path, *, method="GET", role="admin", body=None):
+    data = json.dumps(body).encode("utf-8") if body is not None else b""
+    headers = [
+        f"{method} {path} HTTP/1.1",
+        "Host: extension.local",
+        "X-Homeui-Extension-Id: umec-mqtt-v3",
+        f"Content-Length: {len(data)}",
+    ]
+    if role is not None:
+        headers.append(f"X-Homeui-User-Role: {role}")
     if body is not None:
-        req.add_header("Content-Type", "application/json")
-    try:
-        with urllib.request.urlopen(req, timeout=3) as response:
-            return response.status, json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        return exc.code, json.loads(exc.read().decode("utf-8"))
-
-
-def test_http_save_rotates_web_token_without_changing_active_mqtt_until_restart(tmp_path):
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
+        headers.append("Content-Type: application/json")
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(3)
+    sock.connect(str(server.socket_path))
+    sock.sendall(("\r\n".join(headers) + "\r\n\r\n").encode("ascii") + data)
+    raw = b""
+    while True:
+        chunk = sock.recv(65536)
+        if not chunk:
+            break
+        raw += chunk
     sock.close()
+    head, payload = raw.split(b"\r\n\r\n", 1)
+    return int(head.split(b" ", 2)[1]), json.loads(payload.decode("utf-8"))
+
+
+def test_homeui_save_updates_config_without_web_credentials(tmp_path):
+    socket_path = _socket_path(tmp_path)
     active = config(
-        web=WebUiConfig(enabled=True, host="127.0.0.1", port=port, token="old-token"),
+        web=WebUiConfig(enabled=True, socket_path=str(socket_path)),
         inventory_interval_sec=300,
         state_interval_sec=30,
     )
@@ -752,7 +762,6 @@ def test_http_save_rotates_web_token_without_changing_active_mqtt_until_restart(
         active,
         config_path=tmp_path / "config.json",
         secret_path=tmp_path / "secret.json",
-        web_root=__import__("pathlib").Path("packaging/root/usr/share/wb-umec-mqtt-v3-agent/web").resolve(),
     )
     svc.local_client = FakeClient()
     svc.platform_client = FakeClient()
@@ -760,9 +769,8 @@ def test_http_save_rotates_web_token_without_changing_active_mqtt_until_restart(
     try:
         status, payload = _http_json(
             svc.http_server,
-            "/api/v3/config",
+            "/config",
             method="PUT",
-            token="old-token",
             body={
                 "config": {
                     "platform": {
@@ -773,24 +781,23 @@ def test_http_save_rotates_web_token_without_changing_active_mqtt_until_restart(
                     "inventory_interval_sec": 60,
                     "state_interval_sec": 10,
                 },
-                "credentials": {"web": {"token": "new-token"}},
+                "credentials": {"web": {"token": "ignored"}},
             },
         )
         assert status == 200
         assert payload["restartRequired"] is True
         assert payload["config"]["platform"]["tenant"] == "tenant-b"
 
-        assert _http_json(svc.http_server, "/api/v3/config", token="old-token")[0] == 401
-        assert _http_json(svc.http_server, "/api/v3/config", token="new-token")[0] == 200
+        assert _http_json(svc.http_server, "/config", role="operator")[0] == 200
 
-        assert svc.config.platform.tenant == "tenant-a"
-        assert svc.config.platform.device_id == "wb-aw4otjo3-v3"
-        assert svc.config.inventory_interval_sec == 300
+        assert svc.config.platform.tenant == "tenant-b"
+        assert svc.config.platform.device_id == "wb-new"
+        assert svc.config.inventory_interval_sec == 60
         svc.state.platform_connected = False
         svc.state.platform_status = "connecting"
         svc._on_platform_connect(svc.platform_client, None, {}, 0, None)
-        assert svc.platform_client.subscriptions[0] == ("tenant-a/wb-aw4otjo3-v3/p2d", 1)
-        assert svc.platform_client.published[-1][0] == "tenant-a/wb-aw4otjo3-v3/d2p"
+        assert svc.platform_client.subscriptions[0] == ("tenant-b/wb-new/p2d", 1)
+        assert svc.platform_client.published[-1][0] == "tenant-b/wb-new/d2p"
 
         from umec_agent.config import load_config
 
@@ -798,6 +805,13 @@ def test_http_save_rotates_web_token_without_changing_active_mqtt_until_restart(
         assert reloaded.platform.tenant == "tenant-b"
         assert reloaded.platform.device_id == "wb-new"
         assert reloaded.inventory_interval_sec == 60
-        assert reloaded.web.token == "new-token"
+        _public, secret = __import__("umec_agent.config_pair_store", fromlist=["load_config_pair"]).load_config_pair(
+            tmp_path / "config.json", tmp_path / "secret.json"
+        )
+        assert "web" not in secret
     finally:
         svc.http_server.stop()
+
+
+def _socket_path(tmp_path):
+    return Path("/run/user") / str(os.getuid()) / f"wb-umec-service-test-{os.getpid()}-{tmp_path.name}" / "homeui.sock"

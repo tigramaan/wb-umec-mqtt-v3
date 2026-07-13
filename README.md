@@ -3,11 +3,11 @@
 Installable WirenBoard agent for publishing controller and device telemetry to
 the UMEC platform with the UMEC MQTT Connector Protocol v3.
 
-The package installs one stock systemd service, `wb-umec-mqtt-v3-agent`, for a clean MQTT v3 agent. The
-same process also serves a small authenticated HTTP WebUI for controller
-management. The WebUI is a v3-only operational surface; it does not provide
-UMEC MQTT v1 protocol, API, runtime, compatibility routes, topic mappings, or
-fallback behavior.
+The package installs one stock systemd service, `wb-umec-mqtt-v3-agent`, and a
+trusted WirenBoard HomeUI extension. Operators open it through the existing
+HomeUI session at `integrations/umec-mqtt-v3`; the agent does not expose a
+standalone browser UI, separate-token UI, fallback public port, or compatibility
+routes.
 
 ## Protocol Behavior
 
@@ -60,9 +60,9 @@ addressed as `/etc/umec/wb-umec-mqtt-v3-agent.secret.json` with mode `0600`. New
 are stored as crash-consistent generations under `/etc/umec` and selected by a
 single atomic current-generation pointer.
 
-By default the agent includes physical devices and controller service devices
-`system` and `network` even when general virtual-device inclusion is disabled.
-It does not install or publish a virtual wb-rules UMEC control device.
+By default the agent publishes physical WB devices. Controller service devices
+such as `system` and `network` are discovered for HomeUI but are not published
+unless an admin enables them. Other virtual/unknown entities are off by default.
 `ignored_devices` is available for site-specific exclusions and has an empty
 default.
 
@@ -73,6 +73,11 @@ Important non-secret settings:
   "include_virtual_devices": false,
   "ignored_devices": [],
   "service_devices": ["system", "network"],
+  "module_policy": {
+    "physical_default": true,
+    "service_default": false,
+    "overrides": {}
+  },
   "max_modules": 256,
   "max_controls_per_module": 512,
   "max_pending_requests": 128,
@@ -81,33 +86,44 @@ Important non-secret settings:
 }
 ```
 
-The WebUI bind is explicit in public config:
+HomeUI integration is explicit in public config:
 
 ```json
 {
   "web": {
     "enabled": true,
-    "host": "0.0.0.0",
-    "port": 8088
+    "socket_path": "/run/wb-umec-mqtt-v3-agent/homeui.sock"
   }
 }
 ```
 
-The default `0.0.0.0:8088` LAN bind exists because the controller package is
-required to include a WebUI. The config/status APIs require a dedicated WebUI
-bearer token stored only in `/etc/umec/wb-umec-mqtt-v3-agent.secret.json`; static assets
-and `/healthz` are public. The agent does not open firewall rules and does not
-restart itself after a WebUI config save. A successful save returns
-`restartRequired` so an operator can restart the existing
-`wb-umec-mqtt-v3-agent` service
-during an approved maintenance window.
+HomeUI proxies same-origin extension requests to the Unix-domain socket and
+forwards sanitized extension id and user role headers. The agent rejects missing
+or wrong forwarded context; non-GET requests require Admin. The socket trust
+boundary is Linux service permissions plus HomeUI backend mediation, so the
+socket must remain under `/run` and is not a network API. The operator UI shows
+only "Through WirenBoard WebUI" for access status, never raw socket paths or
+transport limits.
 
-When the WebUI is enabled, a non-empty bounded bearer token is mandatory.
-Generated setup tokens are written only to the secret file and are not printed
-to provisioning logs. A WebUI config save adopts a replacement bearer token for
-HTTP authentication immediately, but active MQTT clients, subscriptions, topics,
-command identity, and publish intervals keep using the already loaded runtime
-config until the process is restarted and reloads the files.
+The package-owned manifest is installed at
+`/usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json` with route
+`integrations/umec-mqtt-v3`, entry
+`/extensions/umec-mqtt-v3/entry.js`, socket
+`/run/wb-umec-mqtt-v3-agent/homeui.sock`, and allowlisted extension endpoints:
+
+```text
+GET /status
+GET /config
+GET /modules
+PUT /config
+PUT /modules
+```
+
+The package depends on `wb-mqtt-homeui (>= 2.238.0)` and
+`wb-homeui-backend (>= 2.238.0)`, selected conservatively from the trusted
+HomeUI extension API fork available during implementation. Incompatible HomeUI
+firmware fails package dependency resolution instead of silently falling back to
+a public port.
 
 Config saves validate the complete public+secret result before writing. The
 store writes the public and secret JSON for a new generation as private random
@@ -126,22 +142,9 @@ unsafe pointers and missing generation files fail closed and never fall back to
 direct files. Old inactive generations are pruned before writes with a bounded
 retention policy; cleanup and commit errors are reported.
 
-The HTTP server uses a bounded request pool of 8 daemon request threads, a
-backlog of 16, and a 2 second per-connection/read timeout. `start()` and
+The Unix-socket server uses a bounded request pool of 8 daemon request threads,
+a backlog of 16, and a 2 second per-connection/read timeout. `start()` and
 `stop()` are idempotent; `stop()` is bounded by its caller-supplied timeout.
-
-HTTP endpoints:
-
-```text
-GET /
-GET /healthz
-GET /api/v3/status
-GET /api/v3/config
-PUT /api/v3/config
-```
-
-There are no `/api/v1`, `/v1`, legacy alias, redirect, or compatibility
-handlers.
 
 ## Live Installation Gate
 
@@ -161,7 +164,8 @@ apt-get purge umec-agent
 dpkg -i wb-umec-mqtt-v3-agent_0.1.1_all.deb
 ```
 
-Configure v3 either through the WebUI on port `8088` or with the setup command:
+Configure v3 either through HomeUI at `integrations/umec-mqtt-v3` or with the
+setup command:
 
 ```bash
 wb-umec-mqtt-v3-agent-setup \
@@ -169,30 +173,33 @@ wb-umec-mqtt-v3-agent-setup \
   --tenant tenant-a \
   --device-id wb-controller-v3 \
   --username mqtt-user \
-  --password-stdin \
-  --generate-web-token
+  --password-stdin
 systemctl enable --now wb-umec-mqtt-v3-agent
 ```
 
 The setup command writes the MQTT password only to the secret generation and
-does not print generated WebUI tokens. Package upgrades remove stale Python
-bytecode only from `/usr/lib/python3/dist-packages/umec_agent/__pycache__`;
-manual cache cleanup is not required on a clean controller.
+does not ask for or generate HomeUI credentials. Package upgrades remove stale
+Python bytecode only from `/usr/lib/python3/dist-packages/umec_agent/__pycache__`;
+manual cache cleanup is not required on a clean controller. Legacy web token
+and bind-host settings are ignored during migration and are not written by new
+saves.
 
 Clean-device verification:
 
 ```bash
 systemctl is-active wb-umec-mqtt-v3-agent
-curl -fsS http://127.0.0.1:8088/healthz
+test -S /run/wb-umec-mqtt-v3-agent/homeui.sock
 journalctl -u wb-umec-mqtt-v3-agent --since "10 min ago" --no-pager
 ```
 
 Expected runtime state is local WirenBoard MQTT connected, platform MQTT
 connected over TLS, inventory/state published to `<tenant>/<deviceId>/d2p`, and
 platform ACK responses on `<tenant>/<deviceId>/p2d` classified as responses,
-not new requests. On the OpenRemote side, verify the provisioned PLC root has
-one direct `ThingAsset` child per inventory module and no module-prefixed flat
-attributes remain on the root.
+not new requests. In HomeUI, verify the native extension appears at
+`integrations/umec-mqtt-v3` and shows access as "Through WirenBoard WebUI". On
+the OpenRemote side, verify the provisioned PLC root has one direct
+`ThingAsset` child per published inventory module; disabled modules should
+naturally become missing/offline after inventory, never deleted by this agent.
 
 Rollback:
 

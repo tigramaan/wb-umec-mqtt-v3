@@ -14,14 +14,18 @@
   },
   "web": {
     "enabled": true,
-    "host": "0.0.0.0",
-    "port": 8088
+    "socket_path": "/run/wb-umec-mqtt-v3-agent/homeui.sock"
   },
   "inventory_interval_sec": 300,
   "state_interval_sec": 30,
   "include_virtual_devices": false,
   "ignored_devices": [],
   "service_devices": ["system", "network"],
+  "module_policy": {
+    "physical_default": true,
+    "service_default": false,
+    "overrides": {}
+  },
   "max_modules": 256,
   "max_controls_per_module": 512,
   "max_pending_requests": 128,

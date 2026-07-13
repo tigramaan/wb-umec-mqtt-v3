@@ -1,3 +1,4 @@
+from umec_agent.config import ModulePolicy
 from umec_agent.local_wb import WirenBoardSnapshot, coerce_payload, stable_code
 
 
@@ -28,7 +29,7 @@ def test_snapshot_collects_physical_device_controls():
     assert control.readonly is True
 
 
-def test_service_devices_are_included_when_virtual_devices_are_disabled():
+def test_service_devices_are_discovered_but_not_published_by_default():
     snapshot = WirenBoardSnapshot(ignored_devices=("ignored_virtual_device",), include_virtual_devices=False)
     snapshot.update_topic("/devices/system/meta/driver", "virtual")
     snapshot.update_topic("/devices/system/controls/Uptime/meta/readonly", "true")
@@ -38,4 +39,8 @@ def test_service_devices_are_included_when_virtual_devices_are_disabled():
     snapshot.update_topic("/devices/wbrules/controls/Rule engine", "1")
     snapshot.update_topic("/devices/ignored_virtual_device/controls/Status", "ok")
 
-    assert [device.id for device in snapshot.module_devices()] == ["system"]
+    assert [device.id for device in snapshot.discovered_devices()] == ["system"]
+    assert snapshot.module_devices(ModulePolicy()) == []
+    assert [device.id for device in snapshot.module_devices(ModulePolicy(overrides={"system": True}))] == ["system"]
+    assert snapshot.module_summaries(ModulePolicy())[0]["type"] == "service"
+    assert snapshot.module_summaries(ModulePolicy())[0]["published"] is False

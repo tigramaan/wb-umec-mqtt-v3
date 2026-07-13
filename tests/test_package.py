@@ -68,6 +68,7 @@ REMOVED_PACKAGE_PATHS = (
     "usr/bin/umec-agent-setup",
     "etc/systemd/system/umec-agent.service",
     "usr/share/umec-agent/web/index.html",
+    "usr/share/wb-umec-mqtt-v3-agent/web/index.html",
 )
 
 REMOVED_METADATA_TERMS = (
@@ -83,6 +84,7 @@ REMOVED_TREE_TERMS = (
     "included_" + "map",
     "umec_agent_" + "control",
     "http_" + "api",
+    "bearer",
 )
 
 
@@ -118,13 +120,14 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "usr/lib/python3/dist-packages/umec_agent/http.py" in data_members
     assert "etc/systemd/system/wb-umec-mqtt-v3-agent.service" in data_members
     assert "etc/umec/wb-umec-mqtt-v3-agent.json.example" in data_members
-    assert "usr/share/wb-umec-mqtt-v3-agent/web/index.html" in data_members
-    assert "usr/share/wb-umec-mqtt-v3-agent/web/assets/app.js" in data_members
-    assert "usr/share/wb-umec-mqtt-v3-agent/web/assets/app.css" in data_members
+    assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json" in data_members
+    assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js" in data_members
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in data_members)
     control_text = _control_text(members["control.tar.gz"])
     assert "Version: 0.1.1" in control_text
     assert "python3-paho-mqtt (>= 1.5.1-1)" in control_text
+    assert "wb-mqtt-homeui (>= 2.238.0)" in control_text
+    assert "wb-homeui-backend (>= 2.238.0)" in control_text
     assert "python3-paho-mqtt (>= 1.6)" not in control_text
     assert "python3-paho-mqtt (>= 2.0)" not in control_text
     postinst_text = _control_member_text(members["control.tar.gz"], "postinst")
@@ -173,6 +176,10 @@ def test_debian_package_excludes_removed_control_surface(tmp_path):
 
     assert not any(path in data_members for path in REMOVED_PACKAGE_PATHS)
     assert not any("/api/v1" in name or "/v1" in name for name in data_members)
+    manifest = _control_member_text(members["data.tar.gz"], "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json")
+    assert '"route": "integrations/umec-mqtt-v3"' in manifest
+    assert '"/run/wb-umec-mqtt-v3-agent/homeui.sock"' in manifest
+    assert '"minimum_write_role": "admin"' in manifest
     lowered_control = control_text.lower()
     assert not any(term.lower() in lowered_control for term in REMOVED_METADATA_TERMS)
 

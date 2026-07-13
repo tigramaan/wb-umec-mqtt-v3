@@ -22,6 +22,7 @@ PUBLIC_TOP_LEVEL = {
     "include_virtual_devices",
     "ignored_devices",
     "service_devices",
+    "module_policy",
     "max_modules",
     "max_controls_per_module",
     "max_pending_requests",
@@ -31,12 +32,11 @@ PUBLIC_TOP_LEVEL = {
 PUBLIC_SECTION_KEYS = {
     "local_mqtt": {"host", "port"},
     "platform": {"host", "port", "tenant", "device_id", "tls", "ca_file", "insecure_tls"},
-    "web": {"enabled", "host", "port"},
+    "web": {"enabled", "socket_path"},
 }
 CREDENTIAL_SECTIONS = {
     "local_mqtt": {"username", "password"},
     "platform": {"username", "password"},
-    "web": {"token"},
 }
 
 

@@ -57,7 +57,8 @@ def build_inventory(
     now: float | None = None,
 ) -> dict[str, Any]:
     ts = int(now or time.time())
-    modules = [_device_info(device) for device in snapshot.module_devices()]
+    devices = snapshot.module_devices(config.module_policy)
+    modules = [_device_info(device) for device in devices]
     message = _request("inventory", message_id)
     message["params"] = {
         "protocol": PROTOCOL_NAME,
@@ -69,7 +70,7 @@ def build_inventory(
             "modelCode": "wirenboard-controller",
         },
         "modules": modules,
-        "models": _build_models(snapshot.module_devices(), root_model_code="wirenboard-controller"),
+        "models": _build_models(devices, root_model_code="wirenboard-controller"),
     }
     return message
 
@@ -97,7 +98,7 @@ def build_state(
     if mode == 1 or tracker is None or _online_changed(tracker, "root", config.platform.device_id, root_online):
         device_state["online"] = root_online
     modules = []
-    for device in snapshot.module_devices():
+    for device in snapshot.module_devices(config.module_policy):
         entry = _module_state(device, mode=mode, tracker=tracker, root_online=root_online)
         if mode == 1 or _has_delta_content(entry):
             modules.append(entry)
