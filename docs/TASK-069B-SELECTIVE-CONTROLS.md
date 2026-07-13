@@ -133,6 +133,14 @@ observations.
   `wb-mqtt-homeui (>= 2.238.3)`, a root-owned `0750` socket directory and `0660`
   socket, and installed-backend handling of trusted manifest directories and
   role-header proxying. No public agent TCP listener was present.
+- The authenticated HomeUI config endpoint returned the populated connection
+  view with host, tenant, and device ID plus only configured flags for password
+  and username; it returned no secret values.
+- Enabling publication for the optional `metrics` service added it to the PLC
+  inventory/full state and made the existing `Metrics` OpenRemote child
+  `present`. Disabling it restored the former inventory and default unpublished
+  state; the same child was retained as `missing`, without deletion or history
+  changes.
 
 Interactive browser visual acceptance remains pending: enterprise policy blocks
 the controlling in-app browser. That policy was not bypassed, and no browser
