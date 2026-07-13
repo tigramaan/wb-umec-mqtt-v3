@@ -128,6 +128,8 @@ def test_service_constructs_paho_v2_clients_without_deprecation_path(monkeypatch
 def test_service_constructs_and_handles_callbacks_with_paho_v1_shape(monkeypatch):
     FakePahoClient.created = []
     monkeypatch.setattr(service_module, "mqtt", FakePahoV1)
+    monotonic = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: monotonic[0])
     svc = UmecAgentService(config())
 
     assert len(FakePahoClient.created) == 2
@@ -140,6 +142,10 @@ def test_service_constructs_and_handles_callbacks_with_paho_v1_shape(monkeypatch
     svc.platform_client.on_connect(svc.platform_client, None, {}, 0)
     assert svc.state.platform_connected is True
     assert svc.platform_client.subscriptions == [("tenant-a/wb-aw4otjo3-v3/p2d", 1)]
+    assert svc.platform_client.published == []
+
+    monotonic[0] += service_module.INITIAL_SNAPSHOT_SETTLE_SEC
+    svc._publish_due_messages()
     assert [json.loads(item[1])["method"] for item in svc.platform_client.published] == ["inventory", "state"]
 
     svc.local_client.on_disconnect(svc.local_client, None, 1)
@@ -601,6 +607,116 @@ def test_retained_error_only_startup_publishes_exact_authoritative_wire_state(mo
     assert svc.runtime_status()["lastStateModuleIds"] == ["WB-MSWv4", "wb-modbus-0-0"]
 
 
+def test_startup_retained_collection_publishes_one_full_snapshot_before_real_delta(monkeypatch, caplog):
+    clock = [500.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    svc = UmecAgentService(config(inventory_interval_sec=300, state_interval_sec=1))
+    svc.local_client = FakeClient()
+    svc.platform_client = FakeClient()
+
+    svc._on_local_connect(svc.local_client, None, {}, 0, None)
+    svc._on_platform_connect(svc.platform_client, None, {}, 0, None)
+    assert svc.platform_client.published == []
+
+    for topic, payload in (
+        ("/devices/wb-adc/controls/A1", b"12.5"),
+        ("/devices/wb-gpio/controls/V_in", b"24.1"),
+    ):
+        svc._on_local_message(None, None, SimpleNamespace(topic=topic, payload=payload, retain=True))
+    apply_wb_fixture(svc, "physical_offline_retained.json")
+
+    clock[0] += service_module.INITIAL_SNAPSHOT_SETTLE_SEC - 0.1
+    svc._publish_due_messages()
+    assert svc.platform_client.published == []
+
+    clock[0] += 0.1
+    with caplog.at_level("INFO", logger="wb-umec-mqtt-v3-agent"):
+        svc._publish_due_messages()
+
+    assert platform_methods(svc) == ["inventory", "state"]
+    snapshot = platform_payloads(svc)[1]
+    assert snapshot["params"]["mode"] == 1
+    assert [module["id"] for module in snapshot["params"]["modules"]] == [
+        "WB-MSWv4",
+        "wb-adc",
+        "wb-gpio",
+        "wb-modbus-0-0",
+    ]
+    assert {module["id"]: module["online"] for module in snapshot["params"]["modules"]} == {
+        "WB-MSWv4": 0,
+        "wb-adc": 1,
+        "wb-gpio": 1,
+        "wb-modbus-0-0": 0,
+    }
+    assert svc.runtime_status()["lastStateMode"] == 1
+    assert svc.runtime_status()["lastStateModuleCount"] == 4
+
+    svc.platform_client.published.clear()
+    clock[0] += 1.0
+    svc._publish_due_messages()
+    svc._on_local_message(
+        None,
+        None,
+        SimpleNamespace(topic="/devices/wb-adc/controls/A1", payload=b"12.5", retain=False),
+    )
+    svc._publish_due_messages()
+    assert svc.platform_client.published == []
+    assert caplog.messages == [
+        'd2p state published mode=1 module_count=4 module_ids=["WB-MSWv4","wb-adc","wb-gpio","wb-modbus-0-0"]'
+    ]
+
+    svc._on_local_message(
+        None,
+        None,
+        SimpleNamespace(topic="/devices/wb-adc/controls/A1", payload=b"12.6", retain=False),
+    )
+    svc._publish_due_messages()
+    delta = platform_payloads(svc)[0]
+    assert delta["params"]["mode"] == 0
+    assert [module["id"] for module in delta["params"]["modules"]] == ["wb-adc"]
+
+
+def test_local_change_during_snapshot_publish_remains_pending_as_delta(monkeypatch):
+    svc = service(inventory_interval_sec=300, state_interval_sec=300)
+    svc._on_local_message(
+        None,
+        None,
+        SimpleNamespace(topic="/devices/wb-adc/controls/A1", payload=b"12.5", retain=True),
+    )
+    apply_wb_fixture(svc, "physical_offline_retained.json")
+    publish_d2p = svc._publish_d2p
+    injected = False
+
+    def publish_with_concurrent_change(message, *, kind):
+        nonlocal injected
+        if kind == "state" and not injected:
+            injected = True
+            svc._on_local_message(
+                None,
+                None,
+                SimpleNamespace(topic="/devices/wb-adc/controls/A1", payload=b"12.6", retain=False),
+            )
+        return publish_d2p(message, kind=kind)
+
+    monkeypatch.setattr(svc, "_publish_d2p", publish_with_concurrent_change)
+    svc._publish_due_messages()
+
+    snapshot = platform_payloads(svc)[1]
+    assert snapshot["params"]["mode"] == 1
+    assert svc.state.full_state_dirty is False
+    assert svc.state.state_dirty is True
+
+    svc.platform_client.published.clear()
+    svc._publish_due_messages()
+    (delta,) = platform_payloads(svc)
+    assert delta["params"]["mode"] == 0
+    assert delta["params"]["modules"] == [
+        {"id": "wb-adc", "sensors": [{"code": "a1", "number": 12.6}]}
+    ]
+    assert svc.state.state_dirty is False
+
+
 def test_error_only_module_delta_and_reconnect_snapshot_bypass_suppression():
     svc = service(inventory_interval_sec=300, state_interval_sec=300)
     apply_wb_fixture(svc, "physical_offline_retained.json")
@@ -992,6 +1108,8 @@ def test_homeui_save_updates_config_without_web_credentials(tmp_path):
         assert svc.config.platform.tenant == "tenant-b"
         assert svc.config.platform.device_id == "wb-new"
         assert svc.config.inventory_interval_sec == 60
+        svc.state.local_connected = True
+        svc.state.local_status = "connected"
         svc.state.platform_connected = False
         svc.state.platform_status = "connecting"
         svc._on_platform_connect(svc.platform_client, None, {}, 0, None)

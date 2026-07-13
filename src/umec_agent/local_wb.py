@@ -279,6 +279,7 @@ class WirenBoardSnapshot:
         self.max_modules = max_modules
         self.max_controls_per_module = max_controls_per_module
         self.inventory_dirty = True
+        self.inventory_revision = 0
 
     def update_topic(
         self,
@@ -389,7 +390,7 @@ class WirenBoardSnapshot:
     def _ensure_device(self, device_id: str) -> DeviceState:
         if device_id not in self.devices:
             self.devices[device_id] = DeviceState(id=device_id)
-            self.inventory_dirty = True
+            self._mark_inventory_dirty()
         return self.devices[device_id]
 
     def _ensure_control(self, device_id: str, control_id: str) -> ControlState:
@@ -400,7 +401,7 @@ class WirenBoardSnapshot:
                 control_id=control_id,
                 code=stable_code(control_id),
             )
-            self.inventory_dirty = True
+            self._mark_inventory_dirty()
         return device.controls[control_id]
 
     def _metadata_object(self, payload: bytes | str, topic: str) -> dict[str, Any]:
@@ -426,7 +427,7 @@ class WirenBoardSnapshot:
                 control.meta[key] = value
                 changed = True
                 if key in ("readonly", "type"):
-                    self.inventory_dirty = True
+                    self._mark_inventory_dirty()
         return changed
 
     def _update_device_metadata(self, device_id: str, metadata: dict[str, Any]) -> bool:
@@ -438,14 +439,18 @@ class WirenBoardSnapshot:
                 if title is not None and device.title != title:
                     device.title = title
                     changed = True
-                    self.inventory_dirty = True
+                    self._mark_inventory_dirty()
                 continue
             if device.meta.get(key) != value:
                 device.meta[key] = value
                 changed = True
                 if key in DEVICE_INVENTORY_META_KEYS:
-                    self.inventory_dirty = True
+                    self._mark_inventory_dirty()
         return changed
+
+    def _mark_inventory_dirty(self) -> None:
+        self.inventory_dirty = True
+        self.inventory_revision += 1
 
     @staticmethod
     def _metadata_title(value: Any) -> str | None:

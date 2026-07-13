@@ -185,7 +185,7 @@ its matching backend, the operator receives one application artifact and runs
 one install command:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.2.8_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.2.9_all.deb
 ```
 
 APT installs the agent and resolves the HomeUI packages from the configured
@@ -299,7 +299,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.8_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.9_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes. It also rejects staged Python packages with missing relative imports.

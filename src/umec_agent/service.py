@@ -33,6 +33,7 @@ from .protocol import (
 
 LOGGER = logging.getLogger("wb-umec-mqtt-v3-agent")
 LOCAL_TOPICS = ("/devices/+/controls/#", "/devices/+/meta/#")
+INITIAL_SNAPSHOT_SETTLE_SEC = 1.0
 
 
 @dataclass
@@ -43,12 +44,18 @@ class RuntimeState:
     platform_status: str = "disconnected"
     last_inventory_ts: float = 0.0
     last_state_ts: float = 0.0
+    last_state_attempt_ts: float = 0.0
     last_error: str | None = None
     last_error_ts: float = 0.0
     ack_enabled: int = 1
     inventory_dirty: bool = True
     state_dirty: bool = False
     full_state_dirty: bool = True
+    inventory_generation: int = 1
+    state_generation: int = 0
+    full_state_generation: int = 1
+    initial_snapshot_not_before: float = 0.0
+    initial_snapshot_collecting: bool = False
     last_platform_response: str | None = None
     last_platform_response_ts: float = 0.0
     last_command_ts: float = 0.0
@@ -79,6 +86,7 @@ class UmecAgentService:
         self.tracker = StateTracker()
         self.ids = MessageIds(int(time.time()))
         self.lock = threading.RLock()
+        self.publish_lock = threading.Lock()
         self.stop_event = threading.Event()
         self.local_client = self._create_mqtt_client(f"umec-local-{config.platform.device_id}")
         self.platform_client = self._create_mqtt_client(config.platform.device_id)
@@ -160,9 +168,14 @@ class UmecAgentService:
     ) -> None:
         rc = self._mqtt_reason_code_value(reason_code)
         with self.lock:
+            was_connected = self.state.local_connected
             self.state.local_connected = rc == 0
             self.state.local_status = "connected" if rc == 0 else "disconnected"
-            self.state.state_dirty = True
+            if self.state.local_connected != was_connected:
+                self._mark_state_dirty_locked()
+            if rc == 0 and self.state.last_state_ts == 0:
+                self.state.initial_snapshot_collecting = True
+                self.state.initial_snapshot_not_before = time.monotonic() + INITIAL_SNAPSHOT_SETTLE_SEC
         if rc != 0:
             self._record_error(f"local MQTT connect failed rc={rc}")
             return
@@ -178,9 +191,11 @@ class UmecAgentService:
         reason_code = args[0] if len(args) == 1 else args[1]
         rc = self._mqtt_reason_code_value(reason_code)
         with self.lock:
+            was_connected = self.state.local_connected
             self.state.local_connected = False
             self.state.local_status = "disconnected"
-            self.state.state_dirty = True
+            if was_connected:
+                self._mark_state_dirty_locked()
         if rc != 0:
             self._record_error(f"local MQTT disconnected rc={rc}")
 
@@ -192,8 +207,17 @@ class UmecAgentService:
                     msg.payload,
                     retain=bool(getattr(msg, "retain", False)),
                 )
-                self.state.inventory_dirty = self.state.inventory_dirty or self.snapshot.inventory_dirty
-                self.state.state_dirty = self.state.state_dirty or changed
+                if self.snapshot.inventory_dirty:
+                    self.state.inventory_dirty = True
+                if changed:
+                    self._mark_state_dirty_locked()
+                if (
+                    bool(getattr(msg, "retain", False))
+                    and self.state.initial_snapshot_collecting
+                    and self.state.full_state_dirty
+                    and self.state.last_state_ts == 0
+                ):
+                    self.state.initial_snapshot_not_before = time.monotonic() + INITIAL_SNAPSHOT_SETTLE_SEC
         except Exception as exc:  # noqa: BLE001
             self._record_error(f"local topic parse failed: {exc}")
 
@@ -217,9 +241,8 @@ class UmecAgentService:
             return
         client.subscribe(self.config.p2d_topic, qos=1)
         with self.lock:
-            self.state.inventory_dirty = True
-            self.state.state_dirty = True
-            self.state.full_state_dirty = True
+            self._mark_inventory_dirty_locked()
+            self._mark_state_dirty_locked(full=True)
         self._publish_due_messages(force_resync=True)
 
     def _on_platform_disconnect(
@@ -312,34 +335,47 @@ class UmecAgentService:
             self._check_publish_info(info, "local command")
 
     def _publish_due_messages(self, *, force_resync: bool = False) -> None:
-        now = time.time()
-        with self.lock:
-            if not self.state.platform_connected:
-                return
-            inventory_due = (
-                force_resync
-                or self.state.inventory_dirty
-                or self.snapshot.inventory_dirty
-                or now - self.state.last_inventory_ts >= self.config.inventory_interval_sec
-            )
-            state_due = (
-                force_resync
-                or self.state.full_state_dirty
-                or self.state.state_dirty
-                or now - self.state.last_state_ts >= self.config.state_interval_sec
-            )
-            full_state_due = force_resync or self.state.full_state_dirty
-        if inventory_due:
-            if self._publish_inventory():
+        with self.publish_lock:
+            now = time.time()
+            with self.lock:
+                if not self.state.platform_connected:
+                    return
+                full_state_due = force_resync or self.state.full_state_dirty
+                if (
+                    full_state_due
+                    and self.state.last_state_ts == 0
+                    and (
+                        not self.state.local_connected
+                        or (
+                            self.state.initial_snapshot_collecting
+                            and time.monotonic() < self.state.initial_snapshot_not_before
+                        )
+                    )
+                ):
+                    return
+                inventory_due = (
+                    force_resync
+                    or self.state.inventory_dirty
+                    or self.snapshot.inventory_dirty
+                    or now - self.state.last_inventory_ts >= self.config.inventory_interval_sec
+                )
+                state_due = (
+                    full_state_due
+                    or self.state.state_dirty
+                    or now - self.state.last_state_attempt_ts >= self.config.state_interval_sec
+                )
+            if inventory_due and self._publish_inventory():
                 state_due = True
                 full_state_due = True
                 with self.lock:
-                    self.state.full_state_dirty = True
-        if state_due:
-            self._publish_state(mode=1 if full_state_due else 0)
+                    self._mark_state_dirty_locked(full=True)
+            if state_due:
+                self._publish_state(mode=1 if full_state_due else 0)
 
     def _publish_inventory(self) -> bool:
         with self.lock:
+            inventory_generation = self.state.inventory_generation
+            snapshot_revision = self.snapshot.inventory_revision
             message_id = self.ids.next() if self.state.ack_enabled else None
             message = build_inventory(
                 self.config,
@@ -351,12 +387,18 @@ class UmecAgentService:
             return False
         with self.lock:
             self.state.last_inventory_ts = time.time()
-            self.state.inventory_dirty = False
-            self.snapshot.mark_inventory_clean()
+            if (
+                self.state.inventory_generation == inventory_generation
+                and self.snapshot.inventory_revision == snapshot_revision
+            ):
+                self.state.inventory_dirty = False
+                self.snapshot.mark_inventory_clean()
         return True
 
     def _publish_state(self, mode: int) -> bool:
         with self.lock:
+            state_generation = self.state.state_generation
+            full_state_generation = self.state.full_state_generation
             message_id = self.ids.next() if self.state.ack_enabled else None
             candidate_tracker = self.tracker.clone()
             message = build_state(
@@ -367,16 +409,27 @@ class UmecAgentService:
                 tracker=candidate_tracker,
                 root_online=1 if self.state.local_connected else 0,
             )
+        state_params = message["params"]
+        if mode == 0 and set(state_params["device"]) == {"id"} and not state_params["modules"]:
+            with self.lock:
+                self.tracker = candidate_tracker
+                self.state.last_state_attempt_ts = time.time()
+                if self.state.state_generation == state_generation:
+                    self.state.state_dirty = False
+            return True
         if not self._publish_d2p(message, kind="state"):
             return False
         module_ids = tuple(module["id"] for module in message["params"]["modules"])
         with self.lock:
             self.tracker = candidate_tracker
             self.state.last_state_ts = time.time()
+            self.state.last_state_attempt_ts = self.state.last_state_ts
             self.state.last_state_mode = mode
             self.state.last_state_module_ids = module_ids
-            self.state.state_dirty = False
-            if mode == 1:
+            self.state.initial_snapshot_collecting = False
+            if self.state.state_generation == state_generation:
+                self.state.state_dirty = False
+            if mode == 1 and self.state.full_state_generation == full_state_generation:
                 self.state.full_state_dirty = False
         LOGGER.info(
             "d2p state published mode=%d module_count=%d module_ids=%s",
@@ -474,9 +527,19 @@ class UmecAgentService:
             self.snapshot.service_devices = set(SERVICE_DEVICES).union(config.service_devices)
             self.snapshot.max_modules = config.max_modules
             self.snapshot.max_controls_per_module = config.max_controls_per_module
-            self.state.inventory_dirty = True
-            self.state.state_dirty = True
+            self._mark_inventory_dirty_locked()
+            self._mark_state_dirty_locked(full=True)
+
+    def _mark_inventory_dirty_locked(self) -> None:
+        self.state.inventory_dirty = True
+        self.state.inventory_generation += 1
+
+    def _mark_state_dirty_locked(self, *, full: bool = False) -> None:
+        self.state.state_dirty = True
+        self.state.state_generation += 1
+        if full:
             self.state.full_state_dirty = True
+            self.state.full_state_generation += 1
 
     def _redact_runtime_text(self, text: str) -> str:
         redacted = text
