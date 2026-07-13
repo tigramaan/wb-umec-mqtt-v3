@@ -1,6 +1,6 @@
 # TASK-066 HomeUI Extension Conformance Notes
 
-Release validation targets package version `0.2.11`. These notes include
+Release validation targets package version `0.2.12`. These notes include
 sanitized completed live evidence; this documentation update itself does not
 deploy, restart, or mutate controller, MQTT, or OpenRemote state.
 
@@ -27,6 +27,11 @@ deploy, restart, or mutate controller, MQTT, or OpenRemote state.
 - HomeUI configuration shows and accepts only the platform host, port, tenant,
   device id, TLS, and platform credentials. Local MQTT, CA file, insecure TLS,
   raw limits, and web transport changes are ignored at this API boundary.
+- Initial extension language follows the HomeUI locale: `en*` selects English,
+  while Russian, missing, and unknown locales safely select Russian. A compact,
+  accessible RU/EN control switches all catalog-backed extension strings
+  immediately for read-only and Administrator roles without reload or config
+  mutation, and preserves unsaved form values.
 
 ## Configuration And Migration
 
@@ -104,7 +109,7 @@ deploy, restart, or mutate controller, MQTT, or OpenRemote state.
 - The agent has one direct HomeUI dependency: `wb-mqtt-homeui (>= 2.238.3)`.
   `wb-homeui-backend (= 2.238.3)` is selected transitively by that compatible
   HomeUI package and is not duplicated in the agent's control metadata.
-- The built artifact is `wb-umec-mqtt-v3-agent_0.2.11_all.deb`; do not publish
+- The built artifact is `wb-umec-mqtt-v3-agent_0.2.12_all.deb`; do not publish
   this HomeUI extension package as `0.1.1`.
 - No fallback public port or standalone admin UI is installed.
 - The systemd unit creates `/run/wb-umec-mqtt-v3-agent` for the socket.
@@ -117,7 +122,7 @@ deploy, restart, or mutate controller, MQTT, or OpenRemote state.
 
 ## Completed Live Conformance Evidence
 
-- A single `wb-umec-mqtt-v3-agent_0.2.11_all.deb` was installed through Debug
+- A single prior `wb-umec-mqtt-v3-agent_0.2.11_all.deb` was installed through Debug
   USB SSH on the physical WirenBoard as an upgrade from `0.2.10`. The installed
   artifact SHA-256 matched
   `c2eafc727398741f91260025a8e88ddba64992fa9dc0da1da09f204e5e782f31`.
@@ -140,7 +145,7 @@ When the UMEC/WB APT source provides the declared dependencies, installation is
 one application artifact and one command:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.2.11_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.2.12_all.deb
 ```
 
 APT selects `wb-mqtt-homeui` and its exact matching `wb-homeui-backend`. The
@@ -160,10 +165,14 @@ solver and breaks Debian upgrade/rollback and package ownership. / Встрое�
   `CHINT DDSU666`, full refresh semantics, timestamps, `r`/`p` availability,
   preserved last-good values, socket API, role guards, redaction, package
   manifest, and setup behavior.
+- Visual acceptance must additionally confirm that English and Russian HomeUI
+  locales select the matching initial language, the RU/EN control is compact,
+  keyboard operable, and switches every label immediately in both read-only and
+  Administrator views without losing unsaved Administrator form values.
 - Automated browser access to the real HomeUI page at desktop and mobile sizes
   is blocked by its enterprise-network policy, so visual acceptance is not
   passed. Manually open the native WirenBoard HomeUI, use the UMEC MQTT v3 menu
-  item, and confirm no local-MQTT controls, verified role behavior, RU/EN
-  layout, and module toggle interaction.
+  item, and confirm the language acceptance point above, no local-MQTT controls,
+  verified role behavior, responsive layout, and module toggle interaction.
 - The completed package, service, bridge, and read-only OpenRemote evidence does
   not complete the full objective or TASK-067.

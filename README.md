@@ -153,6 +153,10 @@ transport limits. Its configuration API exposes only platform host, port,
 tenant, device id, TLS, credential-configured flags, and that access status.
 Local broker settings, CA paths, insecure TLS, raw limits, and internal web
 transport remain available only in the agent config and setup workflow.
+The extension initially follows the HomeUI locale (`en*` selects English and
+all other or unknown locales safely select Russian). Its compact RU/EN control
+then switches every extension label immediately in either read-only or
+Administrator view, without reload, config write, or separate browser token.
 
 The package-owned manifest is installed at
 `/usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json` with route
@@ -209,7 +213,7 @@ its matching backend, the operator receives one application artifact and runs
 one install command:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.2.11_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.2.12_all.deb
 ```
 
 APT installs the agent and resolves the HomeUI packages from the configured
@@ -281,8 +285,10 @@ Expected runtime state is local WirenBoard MQTT connected, platform MQTT
 connected over TLS, inventory/state published to `<tenant>/<deviceId>/d2p`, and
 platform ACK responses on `<tenant>/<deviceId>/p2d` classified as responses,
 not new requests. In HomeUI, verify the native extension appears at
-`integrations/umec-mqtt-v3` and shows access as "Through WirenBoard WebUI". On
-the OpenRemote side, verify the provisioned PLC root has one direct
+`integrations/umec-mqtt-v3`, shows access as "Through WirenBoard WebUI", follows
+the initial HomeUI locale, and switches every extension label immediately with
+the RU/EN control in both read-only and Administrator views. On the OpenRemote
+side, verify the provisioned PLC root has one direct
 `ThingAsset` child per published inventory module; disabled modules should
 naturally become missing/offline after inventory, never deleted by this agent.
 
@@ -323,7 +329,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.11_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.12_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes. It also rejects staged Python packages with missing relative imports.

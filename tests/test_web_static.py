@@ -33,6 +33,10 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert "token" not in js.lower()
     assert "8088" not in js
     assert "socket_path" not in js
+    assert "socketPath" not in js
+    assert "bind_host" not in js
+    assert "bindHost" not in js
+    assert "bearer" not in js.lower()
     assert "local_mqtt" not in js
     assert "localHost" not in js
     assert "localPort" not in js
@@ -41,3 +45,25 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert js.count('input(t("host")') == 1
     assert js.count('input(t("port")') == 1
     assert "export default UmecPage" in js
+
+
+def test_extension_language_control_follows_homeui_and_switches_locally_for_all_roles():
+    js = ENTRY.read_text(encoding="utf-8")
+
+    assert 'String(context.i18n.language || "").toLowerCase().startsWith("en") ? "en" : "ru"' in js
+    assert 'language: initialLanguage' in js
+    assert 'role="group" aria-label="${escapeHtml(t("language"))}"' in js
+    assert 'data-language="ru"' in js
+    assert 'data-language="en"' in js
+    assert 'aria-pressed="${state.language === "ru"}"' in js
+    assert 'aria-pressed="${state.language === "en"}"' in js
+
+    handler = js.split('for (const button of root.querySelectorAll("[data-language]")) {', 1)[1]
+    handler = handler.split('for (const button of root.querySelectorAll("[data-module-id]")) {', 1)[0]
+    assert "context.isAdmin" not in handler
+    assert "context.api" not in handler
+    assert "readForm(root, state.form);" in handler
+    assert "state.language = button.dataset.language;" in handler
+    assert "render();" in handler
+    assert 'state.messageKey = "saved";' in js
+    assert "state.messageKey ? t(state.messageKey) : state.message" in js

@@ -1,12 +1,13 @@
-# TASK-066 0.2.11 Verification
+# TASK-066 0.2.12 Verification
 
-Verification date: 2026-07-13 UTC. This record combines repository checks with
-sanitized completed live evidence for package `0.2.11`. This documentation
-update performs no controller, service, MQTT, or OpenRemote mutation.
+Verification date: 2026-07-13 UTC. This record combines repository checks for
+package `0.2.12` with sanitized prior live evidence for package `0.2.11`. This
+documentation update performs no controller, service, MQTT, or OpenRemote
+mutation.
 
 ## Result
 
-- `python3 -m pytest -q`: 114 passed. The two warnings are Python 3.12
+- `python3 -m pytest -q`: 115 passed. The two warnings are Python 3.12
   `tarfile.extractall` notices in clean package-extraction tests.
 - `python3 -m compileall -q src tests tools`: passed.
 - `git diff --check`: passed.
@@ -21,13 +22,13 @@ update performs no controller, service, MQTT, or OpenRemote mutation.
   `meta/error=r` and control error topics with no scalar values and requires
   both modules in mode `1` with `online=0` and stable error codes. Follow-up
   clear/error deltas and reconnect snapshot bypass are also asserted.
-- Package metadata/content inspection passed for version `0.2.11`, architecture
+- Package metadata/content inspection passed for version `0.2.12`, architecture
   `all`, the v3 service/launcher, and the trusted HomeUI extension. No legacy v1
   runtime, public TCP UI, or fallback transport was added.
 
 ## Completed Live Evidence
 
-- One `wb-umec-mqtt-v3-agent_0.2.11_all.deb` was installed on the physical
+- One prior `wb-umec-mqtt-v3-agent_0.2.11_all.deb` was installed on the physical
   WirenBoard through Debug USB SSH, upgrading `0.2.10`. Its installed SHA-256
   matched the release verification value below.
 - The agent service restarted successfully and is active. Its HomeUI Unix
@@ -52,12 +53,17 @@ update performs no controller, service, MQTT, or OpenRemote mutation.
   absent.
 - HomeUI config writes ignore internal settings and local credentials while
   preserving admin-only mutation and authenticated read roles.
+- HomeUI locale selects the initial extension language, with Russian as the
+  safe fallback for missing or unknown locales.
+- An accessible RU/EN control immediately rerenders every catalog-backed
+  extension string for read-only and Administrator roles. It performs no API
+  write or reload and preserves unsaved form values.
 
 ## Artifact
 
-`wb-umec-mqtt-v3-agent_0.2.11_all.deb`
+`wb-umec-mqtt-v3-agent_0.2.12_all.deb`
 
-SHA-256: `c2eafc727398741f91260025a8e88ddba64992fa9dc0da1da09f204e5e782f31`
+SHA-256: `28309b81ba50d34da54d3068498a65fdc61bd6668bd233af2d4a593491ab7ac6`
 
 Two consecutive deterministic builds produced the same SHA-256.
 
@@ -66,6 +72,9 @@ Two consecutive deterministic builds produced the same SHA-256.
 Visual acceptance in the real HomeUI page at desktop and mobile sizes could
 not be performed by the automated browser because of its enterprise-network
 policy; it is not passed. The remaining manual check is: open the native
-WirenBoard HomeUI, use the UMEC MQTT v3 menu item, and confirm no local-MQTT
-controls, verified role behavior, RU/EN layout, and module toggle interaction.
-This evidence does not complete the full objective or TASK-067.
+WirenBoard HomeUI at desktop and mobile sizes; confirm matching initial English
+and Russian locales; keyboard-switch RU/EN in both read-only and Administrator
+views; verify all labels change immediately, unsaved Administrator form values
+remain, and no local-MQTT controls appear; then verify role behavior and module
+toggle interaction. This evidence does not complete the full objective or
+TASK-067.

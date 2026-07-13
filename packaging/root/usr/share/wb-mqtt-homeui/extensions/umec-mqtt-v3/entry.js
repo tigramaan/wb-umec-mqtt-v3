@@ -8,6 +8,7 @@ const messages = {
     filter: "Filter",
     host: "Host",
     loading: "Loading",
+    language: "Language",
     login: "Login",
     model: "Model",
     mqtt: "MQTT",
@@ -39,6 +40,7 @@ const messages = {
     filter: "Фильтр",
     host: "Хост",
     loading: "Загрузка",
+    language: "Язык",
     login: "Логин",
     model: "Модель",
     mqtt: "MQTT",
@@ -83,9 +85,9 @@ function UmecPage(context) {
 }
 
 function mount(root, context) {
-  const language = context.i18n && String(context.i18n.language || "").startsWith("en") ? "en" : "ru";
-  const t = (key) => messages[language][key] || messages.en[key] || key;
-  const state = { status: null, config: null, modules: [], filter: "all", search: "", saving: false, message: "" };
+  const initialLanguage = context.i18n && String(context.i18n.language || "").toLowerCase().startsWith("en") ? "en" : "ru";
+  const state = { status: null, config: null, modules: [], filter: "all", search: "", saving: false, message: "", messageKey: "", language: initialLanguage };
+  const t = (key) => messages[state.language][key] || messages.en[key] || key;
 
   root.innerHTML = `<style>${styles}</style><div class="umec-page"><p>${escapeHtml(t("loading"))}</p></div>`;
 
@@ -115,6 +117,7 @@ function mount(root, context) {
     if (!context.isAdmin) return;
     state.saving = true;
     state.message = "";
+    state.messageKey = "";
     readForm(root, state.form);
     render();
     try {
@@ -133,7 +136,7 @@ function mount(root, context) {
         },
         credentials
       });
-      state.message = t("saved");
+      state.messageKey = "saved";
       await load();
     } catch (error) {
       state.message = error.message;
@@ -146,11 +149,13 @@ function mount(root, context) {
   const toggleModule = async (id, published) => {
     if (!context.isAdmin) return;
     state.saving = true;
+    state.message = "";
+    state.messageKey = "";
     render();
     try {
       const response = await context.api.put("/modules", { overrides: { [id]: !published } });
       state.modules = Array.isArray(response.modules) ? response.modules : state.modules;
-      state.message = t("saved");
+      state.messageKey = "saved";
     } catch (error) {
       state.message = error.message;
     } finally {
@@ -168,7 +173,14 @@ function mount(root, context) {
     });
     root.querySelector(".umec-page").innerHTML = `
       <section class="umec-section">
-        <h2>UMEC MQTT v3</h2>
+        <div class="umec-heading">
+          <h2>UMEC MQTT v3</h2>
+          <div class="umec-language" role="group" aria-label="${escapeHtml(t("language"))}">
+            <span>${escapeHtml(t("language"))}</span>
+            <button type="button" data-language="ru" aria-pressed="${state.language === "ru"}" class="${state.language === "ru" ? "umec-language-active" : ""}">RU</button>
+            <button type="button" data-language="en" aria-pressed="${state.language === "en"}" class="${state.language === "en" ? "umec-language-active" : ""}">EN</button>
+          </div>
+        </div>
         <div class="umec-grid">
           ${field(t("access"), t("access"))}
           ${field(t("mqtt"), `${state.status.localMqttStatus || ""} / ${state.status.platformMqttStatus || ""}`)}
@@ -206,11 +218,18 @@ function mount(root, context) {
           ${visible.map((item) => row(item, t, context.isAdmin, state.saving)).join("")}
         </div>
       </section>
-      ${state.message ? `<p role="status" class="umec-message">${escapeHtml(state.message)}</p>` : ""}
+      ${state.messageKey || state.message ? `<p role="status" class="umec-message">${escapeHtml(state.messageKey ? t(state.messageKey) : state.message)}</p>` : ""}
     `;
     root.querySelector("#umec-config-form").addEventListener("submit", saveConfig);
     root.querySelector("[name=search]").addEventListener("input", (event) => { state.search = event.target.value; render(); });
     root.querySelector("[name=filter]").addEventListener("change", (event) => { state.filter = event.target.value; render(); });
+    for (const button of root.querySelectorAll("[data-language]")) {
+      button.addEventListener("click", () => {
+        readForm(root, state.form);
+        state.language = button.dataset.language;
+        render();
+      });
+    }
     for (const button of root.querySelectorAll("[data-module-id]")) {
       button.addEventListener("click", () => toggleModule(button.dataset.moduleId, button.dataset.published === "true"));
     }
@@ -259,6 +278,9 @@ const styles = `
 .umec-page{display:flex;flex-direction:column;gap:16px;max-width:1180px;margin:0 auto;padding:16px;color:var(--text-color,#1f2933)}
 .umec-section{border:1px solid var(--border-color,#d7dde5);border-radius:8px;padding:16px;background:var(--card-bg,#fff)}
 .umec-section h2,.umec-section h3{margin:0 0 14px;font-size:20px;font-weight:600}
+.umec-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}.umec-heading h2{margin:0}
+.umec-language{display:inline-flex;align-items:center;flex:none}.umec-language>span{margin-right:8px;font-size:12px;color:var(--text-muted,#667085)}
+.umec-language button{min-height:30px;border-radius:0;background:transparent;color:inherit;padding:3px 8px}.umec-language button:nth-of-type(1){border-radius:6px 0 0 6px}.umec-language button:nth-of-type(2){margin-left:-1px;border-radius:0 6px 6px 0}.umec-language button.umec-language-active{position:relative;background:var(--primary-color,#2f80ed);color:#fff}
 .umec-grid,.umec-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
 .umec-field,.umec-form-grid label{display:flex;flex-direction:column;gap:6px;min-width:0}
 .umec-field span,.umec-form-grid span{font-size:12px;color:var(--text-muted,#667085)}
@@ -266,12 +288,12 @@ const styles = `
 .umec-form-grid input,.umec-toolbar input,.umec-toolbar select{min-height:36px;border:1px solid var(--border-color,#cbd5e1);border-radius:6px;padding:6px 8px;background:var(--input-bg,#fff);color:inherit}
 .umec-check{justify-content:end}.umec-check input{width:18px;min-height:18px}
 button{min-height:36px;border:1px solid var(--primary-color,#2f80ed);border-radius:6px;background:var(--primary-color,#2f80ed);color:#fff;padding:6px 12px}
-button:disabled{opacity:.55}.umec-toolbar{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap}.umec-toolbar input{flex:1 1 220px}
+button:disabled{opacity:.55}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--primary-color,#2f80ed);outline-offset:2px}.umec-toolbar{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap}.umec-toolbar input{flex:1 1 220px}
 .umec-table{display:flex;flex-direction:column;border-top:1px solid var(--border-color,#d7dde5)}
 .umec-row{display:grid;grid-template-columns:1.4fr 1fr 1.4fr .7fr 100px;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border-color,#d7dde5)}
 .umec-row span{overflow-wrap:anywhere}.umec-head{font-weight:600;color:var(--text-muted,#667085)}
 .umec-message{margin:0;padding:8px 16px}
-@media(max-width:760px){.umec-row{grid-template-columns:1fr}.umec-head{display:none}.umec-page{padding:8px}.umec-section{padding:12px}}
+@media(max-width:760px){.umec-row{grid-template-columns:1fr}.umec-head{display:none}.umec-page{padding:8px}.umec-section{padding:12px}.umec-heading{align-items:center}.umec-language>span{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}}
 `;
 
 export default UmecPage;
