@@ -90,10 +90,23 @@ def test_socket_api_requires_homeui_context_and_redacts(tmp_path):
         text = json.dumps(payload)
         assert "platform-secret" not in text
         assert "local-secret" not in text
+        assert set(payload) == {"platform", "web"}
+        assert set(payload["platform"]) == {
+            "host", "port", "tenant", "device_id", "tls",
+            "username_configured", "password_configured",
+        }
         assert payload["platform"]["password_configured"] is True
         assert payload["web"]["access"] == "Through WirenBoard WebUI"
+        assert "local_mqtt" not in text
+        assert "ca_file" not in text
+        assert "insecure_tls" not in text
+        assert "limits" not in text
         assert "socket" not in text.lower()
         assert "token" not in text.lower()
+
+        status, payload = request(server, "/status", role="user")
+        assert status == 200
+        assert payload["config"] == request(server, "/config", role="user")[1]
 
         status, payload = request(server, "/modules", role="user")
         assert status == 200
@@ -113,16 +126,34 @@ def test_admin_only_config_and_module_updates(tmp_path):
             "/config",
             method="PUT",
             body={
-                "config": {"platform": {"host": "iot2.umec.space"}, "web": {"host": "0.0.0.0", "port": 8088}},
-                "credentials": {"platform": {"password": ""}, "web": {"token": "ignored"}},
+                "config": {
+                    "platform": {
+                        "host": "iot2.umec.space",
+                        "ca_file": "/internal/ca.pem",
+                        "insecure_tls": True,
+                    },
+                    "local_mqtt": {"host": "broker.invalid", "port": 2883},
+                    "web": {"enabled": False, "socket_path": "/run/other.sock"},
+                    "max_payload_bytes": 1,
+                },
+                "credentials": {
+                    "platform": {"password": ""},
+                    "local_mqtt": {"username": "changed", "password": "changed"},
+                    "web": {"token": "ignored"},
+                },
             },
         )
         assert status == 200
         assert payload["config"]["platform"]["host"] == "iot2.umec.space"
         public_payload, secret_payload = load_config_pair(tmp_path / "config.json", tmp_path / "secret.json")
         assert public_payload["web"] == {"enabled": True, "socket_path": str(server.socket_path)}
+        assert public_payload["local_mqtt"] == {"host": "127.0.0.1", "port": 1883}
+        assert public_payload["max_payload_bytes"] == 65536
+        assert public_payload["platform"]["ca_file"] is None
+        assert public_payload["platform"]["insecure_tls"] is False
         assert "web" not in secret_payload
         assert secret_payload["platform"]["password"] == "platform-secret"
+        assert secret_payload["local_mqtt"] == {"username": "local-user", "password": "local-secret"}
 
         status, payload = request(server, "/modules", method="PUT", body={"overrides": {"system": True}})
         assert status == 200

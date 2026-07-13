@@ -33,4 +33,11 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert "token" not in js.lower()
     assert "8088" not in js
     assert "socket_path" not in js
+    assert "local_mqtt" not in js
+    assert "localHost" not in js
+    assert "localPort" not in js
+    assert "MQTT Host" not in js
+    assert "MQTT Port" not in js
+    assert js.count('input(t("host")') == 1
+    assert js.count('input(t("port")') == 1
     assert "export default UmecPage" in js

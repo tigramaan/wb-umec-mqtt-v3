@@ -99,8 +99,6 @@ function mount(root, context) {
     state.config = config;
     state.modules = Array.isArray(modules.modules) ? modules.modules : [];
     state.form = {
-      localHost: config.local_mqtt.host,
-      localPort: config.local_mqtt.port,
       platformHost: config.platform.host,
       platformPort: config.platform.port,
       tenant: config.platform.tenant,
@@ -125,7 +123,6 @@ function mount(root, context) {
       if (state.form.password) credentials.platform = { ...(credentials.platform || {}), password: state.form.password };
       await context.api.put("/config", {
         config: {
-          local_mqtt: { host: state.form.localHost, port: Number(state.form.localPort) },
           platform: {
             host: state.form.platformHost,
             port: Number(state.form.platformPort),
@@ -191,8 +188,6 @@ function mount(root, context) {
           ${input(t("login"), "username", state.form.username, context.isAdmin, "text", state.config.platform.username_configured ? t("configured") : "")}
           ${input(t("password"), "password", state.form.password, context.isAdmin, "password", state.config.platform.password_configured ? t("passwordHint") : "")}
           <label class="umec-check"><input name="tls" type="checkbox" ${state.form.tls ? "checked" : ""} ${context.isAdmin ? "" : "disabled"}><span>${escapeHtml(t("tls"))}</span></label>
-          ${input(`${t("mqtt")} ${t("host")}`, "localHost", state.form.localHost, context.isAdmin)}
-          ${input(`${t("mqtt")} ${t("port")}`, "localPort", state.form.localPort, context.isAdmin, "number")}
         </div>
         <button type="submit" ${!context.isAdmin || state.saving ? "disabled" : ""}>${escapeHtml(state.saving ? t("loading") : t("save"))}</button>
       </form>
@@ -228,7 +223,7 @@ function mount(root, context) {
 
 function readForm(root, target) {
   const form = root.querySelector("#umec-config-form");
-  for (const key of ["platformHost", "platformPort", "tenant", "deviceId", "username", "password", "localHost", "localPort"]) {
+  for (const key of ["platformHost", "platformPort", "tenant", "deviceId", "username", "password"]) {
     target[key] = form.elements[key].value;
   }
   target.tls = form.elements.tls.checked;

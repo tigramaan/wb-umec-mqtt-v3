@@ -243,6 +243,13 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "etc/umec/wb-umec-mqtt-v3-agent.json.example" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js" in data_members
+    entry_text = _control_member_text(
+        members["data.tar.gz"],
+        "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js",
+    )
+    assert "local_mqtt" not in entry_text
+    assert "localHost" not in entry_text
+    assert "localPort" not in entry_text
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in data_members)
     control_text = _control_text(members["control.tar.gz"])
     assert f"Version: {_project_version()}" in control_text

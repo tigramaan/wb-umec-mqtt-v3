@@ -212,29 +212,12 @@ class UmecHomeUiSocketServer:
         with self._lock:
             config = self.config
         runtime = dict(self.status_provider())
-        runtime["config"] = {
-            "platform": {
-                "host": config.platform.host,
-                "port": config.platform.port,
-                "tenant": config.platform.tenant,
-                "deviceId": config.platform.device_id,
-                "tls": config.platform.tls,
-                "usernameConfigured": bool(config.platform.username),
-                "passwordConfigured": bool(config.platform.password),
-            },
-            "localMqtt": {
-                "host": config.local_mqtt.host,
-                "port": config.local_mqtt.port,
-                "usernameConfigured": bool(config.local_mqtt.username),
-                "passwordConfigured": bool(config.local_mqtt.password),
-            },
-            "access": "Through WirenBoard WebUI",
-        }
+        runtime["config"] = extension_config_payload(config)
         return runtime
 
     def update_config(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
-            sanitized = _strip_transport_settings(payload)
+            sanitized = _ui_config_update(payload)
             result = apply_config_update(
                 current=self.config,
                 payload=sanitized,
@@ -301,10 +284,18 @@ class BoundedUnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStream
 
 
 def extension_config_payload(config: AgentConfig) -> dict[str, Any]:
-    redacted = redacted_config(config)
-    redacted.pop("limits", None)
-    redacted["web"] = {"access": "Through WirenBoard WebUI"}
-    return redacted
+    return {
+        "platform": {
+            "host": config.platform.host,
+            "port": config.platform.port,
+            "tenant": config.platform.tenant,
+            "device_id": config.platform.device_id,
+            "tls": config.platform.tls,
+            "username_configured": bool(config.platform.username),
+            "password_configured": bool(config.platform.password),
+        },
+        "web": {"access": "Through WirenBoard WebUI"},
+    }
 
 
 def _prepare_socket_path(socket_path: Path) -> None:
@@ -324,19 +315,27 @@ def stat_is_socket(mode: int) -> bool:
     return (mode & 0o170000) == 0o140000
 
 
-def _strip_transport_settings(payload: dict[str, Any]) -> dict[str, Any]:
-    sanitized = json.loads(json.dumps(payload))
-    config = sanitized.get("config")
-    if isinstance(config, dict) and isinstance(config.get("web"), dict):
-        allowed = {"enabled", "socket_path"}
-        web = {key: value for key, value in config["web"].items() if key in allowed}
-        if web:
-            config["web"] = web
-        else:
-            config.pop("web", None)
-    credentials = sanitized.get("credentials")
-    if isinstance(credentials, dict):
-        credentials.pop("web", None)
+def _ui_config_update(payload: dict[str, Any]) -> dict[str, Any]:
+    allowed = {
+        "config": {"host", "port", "tenant", "device_id", "tls"},
+        "credentials": {"username", "password", "remove_username", "remove_password"},
+    }
+    sanitized: dict[str, Any] = {}
+    for request_key, section_keys in allowed.items():
+        request_section = payload.get(request_key)
+        if request_section is None:
+            continue
+        if not isinstance(request_section, dict):
+            sanitized[request_key] = request_section
+            continue
+        platform = request_section.get("platform")
+        if platform is None:
+            continue
+        if not isinstance(platform, dict):
+            sanitized[request_key] = {"platform": platform}
+            continue
+        safe_platform = {key: platform[key] for key in section_keys if key in platform}
+        sanitized[request_key] = {"platform": safe_platform}
     return sanitized
 
 

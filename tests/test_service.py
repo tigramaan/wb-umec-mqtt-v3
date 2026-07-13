@@ -1130,7 +1130,7 @@ def _http_json(server, path, *, method="GET", role="admin", body=None):
     return int(head.split(b" ", 2)[1]), json.loads(payload.decode("utf-8"))
 
 
-def test_homeui_save_updates_config_without_web_credentials(tmp_path):
+def test_homeui_save_updates_platform_and_ignores_internal_settings(tmp_path):
     socket_path = _socket_path(tmp_path)
     active = config(
         web=WebUiConfig(enabled=True, socket_path=str(socket_path)),
@@ -1171,7 +1171,8 @@ def test_homeui_save_updates_config_without_web_credentials(tmp_path):
 
         assert svc.config.platform.tenant == "tenant-b"
         assert svc.config.platform.device_id == "wb-new"
-        assert svc.config.inventory_interval_sec == 60
+        assert svc.config.inventory_interval_sec == 300
+        assert svc.config.state_interval_sec == 30
         svc.state.local_connected = True
         svc.state.local_status = "connected"
         svc.state.platform_connected = False
@@ -1185,7 +1186,8 @@ def test_homeui_save_updates_config_without_web_credentials(tmp_path):
         reloaded = load_config(tmp_path / "config.json", tmp_path / "secret.json")
         assert reloaded.platform.tenant == "tenant-b"
         assert reloaded.platform.device_id == "wb-new"
-        assert reloaded.inventory_interval_sec == 60
+        assert reloaded.inventory_interval_sec == 300
+        assert reloaded.state_interval_sec == 30
         _public, secret = __import__("umec_agent.config_pair_store", fromlist=["load_config_pair"]).load_config_pair(
             tmp_path / "config.json", tmp_path / "secret.json"
         )
