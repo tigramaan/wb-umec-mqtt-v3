@@ -677,6 +677,70 @@ def test_startup_retained_collection_publishes_one_full_snapshot_before_real_del
     assert [module["id"] for module in delta["params"]["modules"]] == ["wb-adc"]
 
 
+def test_state_diagnostics_are_off_by_default(monkeypatch, caplog):
+    monkeypatch.delenv(service_module.STATE_DIAGNOSTICS_ENV, raising=False)
+    svc = service()
+    seed_relay(svc)
+
+    with caplog.at_level("INFO", logger="wb-umec-mqtt-v3-agent"):
+        svc._publish_state(mode=1)
+
+    assert not any(message.startswith("state diagnostic ") for message in caplog.messages)
+
+
+def test_state_diagnostics_trace_wire_drop_without_values_or_connection_data(monkeypatch, caplog):
+    monkeypatch.setenv(service_module.STATE_DIAGNOSTICS_ENV, "1")
+    svc = service(inventory_interval_sec=300, state_interval_sec=300)
+    for topic, payload in (
+        ("/devices/wb-adc/controls/A1", b"12.5"),
+        ("/devices/wb-gpio/controls/V_in", b"24.1"),
+    ):
+        svc._on_local_message(None, None, SimpleNamespace(topic=topic, payload=payload, retain=True))
+    apply_wb_fixture(svc, "physical_offline_retained.json")
+    svc._publish_due_messages()
+    svc.platform_client.published.clear()
+    caplog.clear()
+
+    svc._on_local_message(
+        None,
+        None,
+        SimpleNamespace(topic="/devices/wb-adc/controls/A1", payload=b"12.6", retain=False),
+    )
+    with caplog.at_level("INFO", logger="wb-umec-mqtt-v3-agent"):
+        svc._publish_due_messages()
+
+    diagnostic_message = next(message for message in caplog.messages if message.startswith("state diagnostic "))
+    diagnostic = json.loads(diagnostic_message.removeprefix("state diagnostic "))
+    assert diagnostic == {
+        "scheduling_reasons": ["state_dirty"],
+        "state_mode": 0,
+        "discovered_module_count": 4,
+        "discovered_module_ids": ["WB-MSWv4", "wb-adc", "wb-gpio", "wb-modbus-0-0"],
+        "published_module_count": 4,
+        "published_module_ids": ["WB-MSWv4", "wb-adc", "wb-gpio", "wb-modbus-0-0"],
+        "serialized_module_count": 1,
+        "serialized_module_ids": ["wb-adc"],
+        "module_online_count": 2,
+        "module_error_count": 2,
+        "delta_tracker_decision": "emit_changed_only",
+        "cursor_decision": "commit_after_publish",
+    }
+    assert all(
+        forbidden not in diagnostic_message
+        for forbidden in (
+            "12.6",
+            "24.1",
+            "sensor_disconnected",
+            "/devices/",
+            "tenant-a",
+            "iot.umec.space",
+            "wb-aw4otjo3-v3",
+            "password",
+            "token",
+        )
+    )
+
+
 def test_local_change_during_snapshot_publish_remains_pending_as_delta(monkeypatch):
     svc = service(inventory_interval_sec=300, state_interval_sec=300)
     svc._on_local_message(

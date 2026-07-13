@@ -56,6 +56,12 @@ routes.
 - Each admitted state publish records only its mode, module count, and module
   IDs in the journal and authenticated HomeUI status. Sensor values, error
   details, credentials, and MQTT payloads are not logged.
+- A wire-boundary state diagnostic is off by default and can be enabled only
+  with `WB_UMEC_STATE_DIAGNOSTICS=1`. Its single structured journal record
+  contains scheduling reasons, state mode, discovered/published/serialized
+  module IDs and counts, module online/error counts, and the delta tracker and
+  cursor decisions. It never contains control values, MQTT payloads or topics,
+  connection settings, credentials, tokens, or passwords.
 - P2D accepts only top-level PDF `commands` and `config` sections plus
   `modules[]`. `params.device` and global/direct command fallbacks are
   rejected.
@@ -110,6 +116,21 @@ Important non-secret settings:
   "max_p2d_entries": 128
 }
 ```
+
+### One-run state diagnostics
+
+On a physical WB, add a temporary systemd drop-in containing:
+
+```ini
+[Service]
+Environment=WB_UMEC_STATE_DIAGNOSTICS=1
+```
+
+Restart `wb-umec-mqtt-v3-agent`, reproduce one state cycle, and collect only
+records containing `state diagnostic`. Remove the drop-in, run
+`systemctl daemon-reload`, and restart the service immediately afterward. Any
+value other than the exact string `1`, including an unset variable, leaves the
+diagnostic off. The mechanism does not change state scheduling or payloads.
 
 HomeUI integration is explicit in public config:
 
@@ -185,7 +206,7 @@ its matching backend, the operator receives one application artifact and runs
 one install command:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.2.9_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.2.10_all.deb
 ```
 
 APT installs the agent and resolves the HomeUI packages from the configured
@@ -299,7 +320,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.9_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.10_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes. It also rejects staged Python packages with missing relative imports.

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import signal
 import ssl
 import threading
@@ -34,6 +35,7 @@ from .protocol import (
 LOGGER = logging.getLogger("wb-umec-mqtt-v3-agent")
 LOCAL_TOPICS = ("/devices/+/controls/#", "/devices/+/meta/#")
 INITIAL_SNAPSHOT_SETTLE_SEC = 1.0
+STATE_DIAGNOSTICS_ENV = "WB_UMEC_STATE_DIAGNOSTICS"
 
 
 @dataclass
@@ -85,6 +87,7 @@ class UmecAgentService:
         self.state = RuntimeState()
         self.tracker = StateTracker()
         self.ids = MessageIds(int(time.time()))
+        self.state_diagnostics_enabled = os.environ.get(STATE_DIAGNOSTICS_ENV) == "1"
         self.lock = threading.RLock()
         self.publish_lock = threading.Lock()
         self.stop_event = threading.Event()
@@ -364,13 +367,26 @@ class UmecAgentService:
                     or self.state.state_dirty
                     or now - self.state.last_state_attempt_ts >= self.config.state_interval_sec
                 )
+                scheduling_reasons = []
+                if force_resync:
+                    scheduling_reasons.append("force_resync")
+                if self.state.full_state_dirty:
+                    scheduling_reasons.append("full_state_dirty")
+                if self.state.state_dirty:
+                    scheduling_reasons.append("state_dirty")
+                if now - self.state.last_state_attempt_ts >= self.config.state_interval_sec:
+                    scheduling_reasons.append("state_interval")
             if inventory_due and self._publish_inventory():
                 state_due = True
                 full_state_due = True
+                scheduling_reasons.append("inventory_published")
                 with self.lock:
                     self._mark_state_dirty_locked(full=True)
             if state_due:
-                self._publish_state(mode=1 if full_state_due else 0)
+                self._publish_state(
+                    mode=1 if full_state_due else 0,
+                    scheduling_reasons=tuple(scheduling_reasons),
+                )
 
     def _publish_inventory(self) -> bool:
         with self.lock:
@@ -395,7 +411,7 @@ class UmecAgentService:
                 self.snapshot.mark_inventory_clean()
         return True
 
-    def _publish_state(self, mode: int) -> bool:
+    def _publish_state(self, mode: int, *, scheduling_reasons: tuple[str, ...] = ("direct",)) -> bool:
         with self.lock:
             state_generation = self.state.state_generation
             full_state_generation = self.state.full_state_generation
@@ -409,6 +425,7 @@ class UmecAgentService:
                 tracker=candidate_tracker,
                 root_online=1 if self.state.local_connected else 0,
             )
+            diagnostic = self._state_diagnostic_locked(message, mode, scheduling_reasons)
         state_params = message["params"]
         if mode == 0 and set(state_params["device"]) == {"id"} and not state_params["modules"]:
             with self.lock:
@@ -416,8 +433,10 @@ class UmecAgentService:
                 self.state.last_state_attempt_ts = time.time()
                 if self.state.state_generation == state_generation:
                     self.state.state_dirty = False
+            self._log_state_diagnostic(diagnostic, cursor_decision="commit_empty_delta")
             return True
         if not self._publish_d2p(message, kind="state"):
+            self._log_state_diagnostic(diagnostic, cursor_decision="defer_publish_failure")
             return False
         module_ids = tuple(module["id"] for module in message["params"]["modules"])
         with self.lock:
@@ -431,6 +450,7 @@ class UmecAgentService:
                 self.state.state_dirty = False
             if mode == 1 and self.state.full_state_generation == full_state_generation:
                 self.state.full_state_dirty = False
+        self._log_state_diagnostic(diagnostic, cursor_decision="commit_after_publish")
         LOGGER.info(
             "d2p state published mode=%d module_count=%d module_ids=%s",
             mode,
@@ -438,6 +458,57 @@ class UmecAgentService:
             json.dumps(module_ids, ensure_ascii=True, separators=(",", ":")),
         )
         return True
+
+    def _state_diagnostic_locked(
+        self,
+        message: dict[str, Any],
+        mode: int,
+        scheduling_reasons: tuple[str, ...],
+    ) -> dict[str, Any] | None:
+        if not self.state_diagnostics_enabled:
+            return None
+        discovered = self.snapshot.discovered_devices()
+        published = self.snapshot.module_devices(self.config.module_policy)
+        # This round-trip observes the IDs in the exact JSON representation used
+        # by _publish_d2p without retaining or logging the payload itself.
+        serialized = json.loads(json.dumps(message, ensure_ascii=False, separators=(",", ":")))
+        serialized_ids = [module["id"] for module in serialized["params"]["modules"]]
+        root_online = self.state.local_connected
+        module_online_count = sum(1 for module in published if root_online and module.online)
+        module_error_count = sum(
+            1
+            for module in published
+            if module.active_errors or any(control.active_errors for control in module.controls.values())
+        )
+        if mode == 1:
+            delta_decision = "reset_full_snapshot"
+        elif serialized_ids:
+            delta_decision = "emit_changed_only"
+        else:
+            delta_decision = "suppress_unchanged"
+        return {
+            "scheduling_reasons": list(scheduling_reasons),
+            "state_mode": mode,
+            "discovered_module_count": len(discovered),
+            "discovered_module_ids": [module.id for module in discovered],
+            "published_module_count": len(published),
+            "published_module_ids": [module.id for module in published],
+            "serialized_module_count": len(serialized_ids),
+            "serialized_module_ids": serialized_ids,
+            "module_online_count": module_online_count,
+            "module_error_count": module_error_count,
+            "delta_tracker_decision": delta_decision,
+        }
+
+    def _log_state_diagnostic(self, diagnostic: dict[str, Any] | None, *, cursor_decision: str) -> None:
+        if diagnostic is None:
+            return
+        record = dict(diagnostic)
+        record["cursor_decision"] = cursor_decision
+        LOGGER.info(
+            "state diagnostic %s",
+            json.dumps(record, ensure_ascii=True, separators=(",", ":")),
+        )
 
     def _publish_d2p(self, message: dict[str, Any], *, kind: str) -> bool:
         with self.lock:
