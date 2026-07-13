@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,9 @@ from .config_pair_store import load_config_pair
 DEFAULT_CONFIG_PATH = Path("/etc/umec/wb-umec-mqtt-v3-agent.json")
 DEFAULT_SECRET_PATH = Path("/etc/umec/wb-umec-mqtt-v3-agent.secret.json")
 MAX_SECRET_LENGTH = 4096
+DEFAULT_CONTROL_HEARTBEAT_SEC = 60
+MAX_CONTROL_POLICY_DEVICES = 4096
+MAX_CONTROL_POLICY_ENTRIES = 16384
 
 
 @dataclass(frozen=True)
@@ -48,6 +52,35 @@ class ModulePolicy:
 
 
 @dataclass(frozen=True)
+class ControlPolicyEntry:
+    selected: bool | None = None
+    heartbeat_sec: int | None = None
+    threshold: float | None = None
+
+
+@dataclass(frozen=True)
+class ControlPolicy:
+    default_selected: bool = True
+    default_heartbeat_sec: int = DEFAULT_CONTROL_HEARTBEAT_SEC
+    devices: dict[str, dict[str, ControlPolicyEntry]] = field(default_factory=dict)
+
+    def entry(self, device_id: str, control_id: str) -> ControlPolicyEntry:
+        return self.devices.get(device_id, {}).get(control_id, ControlPolicyEntry())
+
+    def selected(self, device_id: str, control_id: str) -> bool:
+        selected = self.entry(device_id, control_id).selected
+        return self.default_selected if selected is None else selected
+
+    def heartbeat_sec(self, device_id: str, control_id: str) -> int:
+        heartbeat = self.entry(device_id, control_id).heartbeat_sec
+        return self.default_heartbeat_sec if heartbeat is None else heartbeat
+
+    def threshold(self, device_id: str, control_id: str) -> float:
+        threshold = self.entry(device_id, control_id).threshold
+        return 0.0 if threshold is None else threshold
+
+
+@dataclass(frozen=True)
 class AgentConfig:
     local_mqtt: LocalMqttConfig
     platform: PlatformMqttConfig
@@ -58,6 +91,7 @@ class AgentConfig:
     ignored_devices: tuple[str, ...] = field(default_factory=tuple)
     service_devices: tuple[str, ...] = field(default=("system", "network"))
     module_policy: ModulePolicy = field(default_factory=ModulePolicy)
+    control_policy: ControlPolicy = field(default_factory=ControlPolicy)
     max_modules: int = 256
     max_controls_per_module: int = 512
     max_pending_requests: int = 128
@@ -134,6 +168,7 @@ def redacted_config(config: AgentConfig) -> dict[str, Any]:
             "service_default": config.module_policy.service_default,
             "overrides": dict(sorted(config.module_policy.overrides.items())),
         },
+        "control_policy": _control_policy_payload(config.control_policy),
         "limits": {
             "max_modules": config.max_modules,
             "max_controls_per_module": config.max_controls_per_module,
@@ -212,6 +247,7 @@ def load_config_from_raw(public: dict[str, Any], secret: dict[str, Any] | None =
         raise ValueError("service_devices must be a string array")
 
     module_policy = _module_policy(raw)
+    control_policy = _control_policy(raw)
 
     return AgentConfig(
         local_mqtt=local_mqtt,
@@ -223,6 +259,7 @@ def load_config_from_raw(public: dict[str, Any], secret: dict[str, Any] | None =
         ignored_devices=ignored_tuple,
         service_devices=service_tuple,
         module_policy=module_policy,
+        control_policy=control_policy,
         max_modules=_positive_int(raw.get("max_modules", 256), "max_modules", 4096),
         max_controls_per_module=_positive_int(raw.get("max_controls_per_module", 512), "max_controls_per_module", 4096),
         max_pending_requests=_positive_int(raw.get("max_pending_requests", 128), "max_pending_requests", 4096),
@@ -260,6 +297,7 @@ def public_config_payload(config: AgentConfig) -> dict[str, Any]:
             "service_default": config.module_policy.service_default,
             "overrides": dict(sorted(config.module_policy.overrides.items())),
         },
+        "control_policy": _control_policy_payload(config.control_policy),
         "max_modules": config.max_modules,
         "max_controls_per_module": config.max_controls_per_module,
         "max_pending_requests": config.max_pending_requests,
@@ -367,3 +405,102 @@ def _module_policy(raw: dict[str, Any]) -> ModulePolicy:
         service_default=_bool(policy_raw.get("service_default", False), "module_policy.service_default"),
         overrides=dict(sorted(overrides_raw.items())),
     )
+
+
+def _control_policy(raw: dict[str, Any]) -> ControlPolicy:
+    policy_raw = raw.get("control_policy")
+    if policy_raw is None:
+        return ControlPolicy()
+    if not isinstance(policy_raw, dict):
+        raise ValueError("control_policy must be an object")
+    unknown = sorted(set(policy_raw) - {"default_selected", "default_heartbeat_sec", "devices"})
+    if unknown:
+        raise ValueError(f"control_policy contains unknown field: {unknown[0]}")
+    devices_raw = policy_raw.get("devices", {})
+    if not isinstance(devices_raw, dict):
+        raise ValueError("control_policy.devices must be an object")
+    if len(devices_raw) > MAX_CONTROL_POLICY_DEVICES:
+        raise ValueError("control_policy contains too many devices")
+    devices: dict[str, dict[str, ControlPolicyEntry]] = {}
+    entry_count = 0
+    for device_id, controls_raw in devices_raw.items():
+        _policy_id(device_id, "control_policy device id")
+        if not isinstance(controls_raw, dict):
+            raise ValueError(f"control_policy.devices.{device_id} must be an object")
+        controls: dict[str, ControlPolicyEntry] = {}
+        for control_id, entry_raw in controls_raw.items():
+            _policy_id(control_id, "control_policy control id")
+            if not isinstance(entry_raw, dict):
+                raise ValueError(f"control_policy entry for {device_id}/{control_id} must be an object")
+            entry_unknown = sorted(set(entry_raw) - {"selected", "heartbeat_sec", "threshold"})
+            if entry_unknown:
+                raise ValueError(f"control_policy entry contains unknown field: {entry_unknown[0]}")
+            selected = entry_raw.get("selected")
+            if selected is not None:
+                selected = _bool(selected, f"control_policy {device_id}/{control_id} selected")
+            heartbeat = entry_raw.get("heartbeat_sec")
+            if heartbeat is not None:
+                heartbeat = _positive_int(heartbeat, f"control_policy {device_id}/{control_id} heartbeat_sec", 86400)
+            threshold = entry_raw.get("threshold")
+            if threshold is not None:
+                threshold = _non_negative_finite_number(
+                    threshold,
+                    f"control_policy {device_id}/{control_id} threshold",
+                )
+            controls[control_id] = ControlPolicyEntry(
+                selected=selected,
+                heartbeat_sec=heartbeat,
+                threshold=threshold,
+            )
+            entry_count += 1
+            if entry_count > MAX_CONTROL_POLICY_ENTRIES:
+                raise ValueError("control_policy contains too many controls")
+        if controls:
+            devices[device_id] = dict(sorted(controls.items()))
+    return ControlPolicy(
+        default_selected=_bool(policy_raw.get("default_selected", True), "control_policy.default_selected"),
+        default_heartbeat_sec=_positive_int(
+            policy_raw.get("default_heartbeat_sec", DEFAULT_CONTROL_HEARTBEAT_SEC),
+            "control_policy.default_heartbeat_sec",
+            86400,
+        ),
+        devices=dict(sorted(devices.items())),
+    )
+
+
+def _control_policy_payload(policy: ControlPolicy) -> dict[str, Any]:
+    devices: dict[str, dict[str, dict[str, Any]]] = {}
+    for device_id, controls in sorted(policy.devices.items()):
+        device_payload: dict[str, dict[str, Any]] = {}
+        for control_id, entry in sorted(controls.items()):
+            entry_payload: dict[str, Any] = {}
+            if entry.selected is not None:
+                entry_payload["selected"] = entry.selected
+            if entry.heartbeat_sec is not None:
+                entry_payload["heartbeat_sec"] = entry.heartbeat_sec
+            if entry.threshold is not None:
+                entry_payload["threshold"] = entry.threshold
+            if entry_payload:
+                device_payload[control_id] = entry_payload
+        if device_payload:
+            devices[device_id] = device_payload
+    return {
+        "default_selected": policy.default_selected,
+        "default_heartbeat_sec": policy.default_heartbeat_sec,
+        "devices": devices,
+    }
+
+
+def _policy_id(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value or len(value) > 255 or "/" in value or "\x00" in value:
+        raise ValueError(f"{field} must be a non-empty bounded native id")
+    return value
+
+
+def _non_negative_finite_number(value: Any, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field} must be a number")
+    result = float(value)
+    if not math.isfinite(result) or result < 0:
+        raise ValueError(f"{field} must be finite and non-negative")
+    return result

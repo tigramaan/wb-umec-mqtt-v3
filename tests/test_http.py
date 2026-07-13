@@ -25,6 +25,25 @@ def config(socket_path):
 
 def start_server(tmp_path):
     socket_path = Path("/run/user") / str(os.getuid()) / f"wb-umec-mqtt-v3-test-{os.getpid()}-{tmp_path.name}" / "homeui.sock"
+    holder = {}
+
+    def controls_provider(device_id):
+        if device_id != "wb-msw-v4_137":
+            raise ValueError("unknown device")
+        policy = holder["server"].config.control_policy
+        controls = [
+            {"id": "Temperature", "stableId": "Temperature", "code": "temperature", "name": "Temperature", "type": "temperature", "valueType": "number", "kind": "sensor", "hasValue": True, "errors": []},
+            {"id": "Motion", "stableId": "Motion", "code": "motion", "name": "Motion", "type": "switch", "valueType": "bool", "kind": "sensor", "hasValue": True, "errors": ["sensor_stale"]},
+            {"id": "Buzzer", "stableId": "Buzzer", "code": "buzzer", "name": "Buzzer", "type": "pushbutton", "valueType": "string", "kind": "command", "hasValue": False, "errors": []},
+        ]
+        for control in controls:
+            control["selected"] = policy.selected(device_id, control["id"])
+            if control["kind"] != "command":
+                control["heartbeatSec"] = policy.heartbeat_sec(device_id, control["id"])
+                if control["valueType"] == "number":
+                    control["threshold"] = policy.threshold(device_id, control["id"])
+        return {"device": {"id": device_id, "stableId": device_id, "name": "WB-MSWv4 #137", "model": "wb_mswv4", "online": True, "errors": []}, "controls": controls}
+
     server = UmecHomeUiSocketServer(
         config=config(socket_path),
         config_path=tmp_path / "config.json",
@@ -40,7 +59,9 @@ def start_server(tmp_path):
             "lastError": "redacted",
         },
         modules_provider=lambda: [{"stableId": "wb-msw-v4_137", "published": True, "type": "physical"}],
+        controls_provider=controls_provider,
     )
+    holder["server"] = server
     server.start()
     return server
 
@@ -192,5 +213,74 @@ def test_config_update_rejects_invalid_content_length_without_secret_leak(tmp_pa
         assert payload["error"]["code"] == "invalid_request"
         assert "secret" not in json.dumps(payload).lower()
         assert "password" not in json.dumps(payload).lower()
+    finally:
+        server.stop()
+
+
+def test_controls_api_is_readable_by_all_roles_and_writable_only_by_admin(tmp_path):
+    server = start_server(tmp_path)
+    try:
+        for role in ("user", "operator", "admin"):
+            status, payload = request(server, "/controls?deviceId=wb-msw-v4_137", role=role)
+            assert status == 200
+            assert payload["device"]["stableId"] == "wb-msw-v4_137"
+            assert [item["stableId"] for item in payload["controls"]] == ["Temperature", "Motion", "Buzzer"]
+            assert "password" not in json.dumps(payload).lower()
+            assert "token" not in json.dumps(payload).lower()
+            assert "socket" not in json.dumps(payload).lower()
+
+        update = {
+            "deviceId": "wb-msw-v4_137",
+            "controls": [
+                {"id": "Temperature", "selected": True, "heartbeatSec": 120, "threshold": 0.5},
+                {"id": "Motion", "selected": False, "heartbeatSec": 60},
+                {"id": "Buzzer", "selected": False},
+            ],
+        }
+        for role in ("user", "operator"):
+            assert request(server, "/controls", method="PUT", role=role, body=update)[0] == 403
+
+        status, payload = request(server, "/controls", method="PUT", body=update)
+        assert status == 200
+        assert {item["id"]: item["selected"] for item in payload["controls"]} == {
+            "Temperature": True,
+            "Motion": False,
+            "Buzzer": False,
+        }
+        public, secret = load_config_pair(tmp_path / "config.json", tmp_path / "secret.json")
+        entries = public["control_policy"]["devices"]["wb-msw-v4_137"]
+        assert entries == {
+            "Buzzer": {"selected": False},
+            "Motion": {"selected": False},
+            "Temperature": {"heartbeat_sec": 120, "threshold": 0.5},
+        }
+        assert secret["platform"]["password"] == "platform-secret"
+        assert secret["local_mqtt"]["password"] == "local-secret"
+    finally:
+        server.stop()
+
+
+def test_controls_api_rejects_unknown_malformed_and_type_incompatible_mutations_before_write(tmp_path):
+    server = start_server(tmp_path)
+    try:
+        invalid_updates = [
+            {"deviceId": "missing", "controls": [{"id": "Temperature", "selected": True, "heartbeatSec": 60, "threshold": 0}]},
+            {"deviceId": "wb-msw-v4_137", "controls": [{"id": "Unknown", "selected": True, "heartbeatSec": 60}]},
+            {"deviceId": "wb-msw-v4_137", "controls": [{"id": "Motion", "selected": True, "heartbeatSec": 60, "threshold": 0}]},
+            {"deviceId": "wb-msw-v4_137", "controls": [{"id": "Buzzer", "selected": True, "heartbeatSec": 60}]},
+            {"deviceId": "wb-msw-v4_137", "controls": [{"id": "Temperature", "selected": True, "heartbeatSec": 0, "threshold": 0}]},
+            {"deviceId": "wb-msw-v4_137", "controls": [{"id": "Temperature", "selected": True, "heartbeatSec": 60, "threshold": float("inf")}]},
+            {"deviceId": "wb-msw-v4_137", "controls": [{"id": "Motion", "selected": True, "heartbeatSec": 60}, {"id": "Motion", "selected": False, "heartbeatSec": 60}]},
+            {"deviceId": "wb-msw-v4_137", "controls": []},
+        ]
+        for update in invalid_updates:
+            status, payload = request(server, "/controls", method="PUT", body=update)
+            assert status == 400
+            assert payload["error"]["code"] == "invalid_request"
+            assert "password" not in json.dumps(payload).lower()
+        assert not (tmp_path / ".config.json.current").exists()
+
+        assert request(server, "/controls", role="user")[0] == 400
+        assert request(server, "/controls?deviceId=missing", role="user")[0] == 400
     finally:
         server.stop()

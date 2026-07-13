@@ -26,6 +26,18 @@ routes.
   Normalized collisions inside one module are rejected before publishing.
 - Read-only controls are sensors, writable non-pushbutton controls are
   parameters, and pushbutton/action controls are commands.
+- A published module's model schema contains only its selected controls and is
+  authoritative for that module. Every selected value schema carries its
+  stable native WB `sourceId` plus `publishPolicy.heartbeatSec`; numeric schemas
+  also carry the configured absolute `threshold`. Selected commands carry the
+  native `sourceId` but no value publication policy. A published module remains
+  in inventory and full state when no controls are selected.
+- Initial/full state sends every selected control that has a value. Later
+  numeric values send at the configured absolute threshold, with threshold zero
+  meaning any difference. Boolean, text, and base64 values use exact change.
+  Error/online changes and per-control heartbeat expiry also schedule state.
+  Heartbeat resends the retained current value without adding a measurement
+  timestamp. Publication cursors advance only after MQTT admits the state.
 - State packets have no `ack`. Mode `1` is a snapshot; mode `0` is a true
   delta with unchanged values, unchanged root online, and unchanged modules
   omitted. Root `device.id` remains present in deltas. Root online follows
@@ -109,6 +121,22 @@ Important non-secret settings:
     "service_default": false,
     "overrides": {}
   },
+  "control_policy": {
+    "default_selected": true,
+    "default_heartbeat_sec": 60,
+    "devices": {
+      "WB-MSWv4": {
+        "Temperature": {
+          "selected": true,
+          "heartbeat_sec": 60,
+          "threshold": 0.5
+        },
+        "Noise": {
+          "selected": false
+        }
+      }
+    }
+  },
   "max_modules": 256,
   "max_controls_per_module": 512,
   "max_pending_requests": 128,
@@ -157,6 +185,11 @@ The extension initially follows the HomeUI locale (`en*` selects English and
 all other or unknown locales safely select Russian). Its compact RU/EN control
 then switches every extension label immediately in either read-only or
 Administrator view, without reload, config write, or separate browser token.
+The device table keeps its whole-device publication switch and opens a separate
+control editor with search, native IDs, WB type and live/error status, filtered
+Select all/Clear selection actions, and per-value heartbeat/threshold inputs.
+Opening or saving that editor never enables the containing device. User and
+Operator roles can inspect it but cannot mutate it.
 
 The package-owned manifest is installed at
 `/usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json` with route
@@ -168,8 +201,10 @@ The package-owned manifest is installed at
 GET /status
 GET /config
 GET /modules
+GET /controls
 PUT /config
 PUT /modules
+PUT /controls
 ```
 
 The agent package has one direct HomeUI runtime dependency:
@@ -213,7 +248,7 @@ its matching backend, the operator receives one application artifact and runs
 one install command:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.2.12_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.2.13_all.deb
 ```
 
 APT installs the agent and resolves the HomeUI packages from the configured
@@ -272,6 +307,14 @@ previously auto-published service or unknown modules are excluded from new
 inventory unless explicitly overridden on. Existing OpenRemote child assets are
 not deleted by this agent; after inventory omits them, the platform bridge can
 mark them missing/offline while retaining history.
+Missing `control_policy` migrates to explicit safe defaults: all controls remain
+selected, heartbeat is 60 seconds, and numeric threshold is zero. Thus an
+upgrade does not silently remove existing telemetry. Control overrides are
+sparse and keyed first by stable native device ID and then native control ID.
+HomeUI rejects unknown controls, duplicate updates, type-incompatible threshold
+or heartbeat fields, out-of-range heartbeat values, non-finite/negative
+thresholds, and oversized requests before the existing atomic public/secret
+generation write.
 
 Clean-device verification:
 
@@ -329,7 +372,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.12_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.13_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes. It also rejects staged Python packages with missing relative imports.

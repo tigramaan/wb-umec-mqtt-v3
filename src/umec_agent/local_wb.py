@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from .config import ModulePolicy
+from .config import ControlPolicy, ModulePolicy
 
 
 CONTROL_VALUE_RE = re.compile(r"^/devices/([^/]+)/controls/([^/]+)$")
@@ -58,6 +58,28 @@ WB_MODBUS_SLOT_RE = re.compile(r"^wb-modbus-\d+-\d+$")
 DEVICE_INVENTORY_META_KEYS = frozenset(
     ("device_type", "driver", "firmware", "fw_version", "hardware", "hw", "name", "title")
 )
+NUMBER_CONTROL_TYPES = frozenset(
+    (
+        "angle",
+        "co2",
+        "concentration",
+        "current",
+        "energy",
+        "frequency",
+        "humidity",
+        "lux",
+        "power",
+        "pressure",
+        "range",
+        "resistance",
+        "rpm",
+        "sound_level",
+        "temperature",
+        "value",
+        "voltage",
+    )
+)
+BOOL_CONTROL_TYPES = frozenset(("alarm", "switch"))
 
 
 class SnapshotError(ValueError):
@@ -166,6 +188,16 @@ class ControlState:
     @property
     def is_command(self) -> bool:
         return self.is_pushbutton
+
+    @property
+    def schema_type(self) -> str:
+        if self.control_type in NUMBER_CONTROL_TYPES:
+            return "number"
+        if self.control_type in BOOL_CONTROL_TYPES:
+            return "bool"
+        if self.control_type == "base64":
+            return "base64"
+        return "string"
 
     @property
     def active_errors(self) -> tuple[str, ...]:
@@ -374,10 +406,56 @@ class WirenBoardSnapshot:
             return policy.service_default
         return False
 
-    def command_map(self, policy: ModulePolicy | None = None) -> dict[tuple[str | None, str], tuple[str, str, str]]:
+    def selected_controls(self, device: DeviceState, policy: ControlPolicy | None = None) -> list[ControlState]:
+        controls = sorted(device.controls.values(), key=lambda item: item.control_id)
+        if policy is None:
+            return controls
+        return [control for control in controls if policy.selected(device.id, control.control_id)]
+
+    def control_summaries(self, device_id: str, policy: ControlPolicy) -> dict[str, Any]:
+        device = next((item for item in self.discovered_devices() if item.id == device_id), None)
+        if device is None:
+            raise SnapshotError("unknown device")
+        controls = []
+        for control in sorted(device.controls.values(), key=lambda item: item.control_id):
+            selected = policy.selected(device.id, control.control_id)
+            summary: dict[str, Any] = {
+                "id": control.control_id,
+                "stableId": control.control_id,
+                "code": control.code,
+                "name": self._control_title(control),
+                "type": control.control_type,
+                "valueType": control.schema_type,
+                "kind": "command" if control.is_command else ("parameter" if control.is_parameter else "sensor"),
+                "selected": selected,
+                "hasValue": control.has_value,
+                "errors": list(control.active_errors),
+            }
+            if not control.is_command:
+                summary["heartbeatSec"] = policy.heartbeat_sec(device.id, control.control_id)
+                if control.schema_type == "number":
+                    summary["threshold"] = policy.threshold(device.id, control.control_id)
+            controls.append(summary)
+        return {
+            "device": {
+                "id": device.id,
+                "stableId": device.id,
+                "name": device.display_name(),
+                "model": device.model_code(),
+                "online": bool(device.online),
+                "errors": list(device.active_errors),
+            },
+            "controls": controls,
+        }
+
+    def command_map(
+        self,
+        policy: ModulePolicy | None = None,
+        control_policy: ControlPolicy | None = None,
+    ) -> dict[tuple[str | None, str], tuple[str, str, str]]:
         mapping: dict[tuple[str | None, str], tuple[str, str, str]] = {}
         for device in self.module_devices(policy):
-            for control in device.controls.values():
+            for control in self.selected_controls(device, control_policy):
                 if control.is_parameter:
                     mapping[(device.id, control.code)] = (device.id, control.control_id, "parameter")
                 elif control.is_command:
@@ -471,3 +549,15 @@ class WirenBoardSnapshot:
                 raise SnapshotError(
                     f"module {device.id} has duplicate normalized control code {control.code}"
                 )
+
+    @staticmethod
+    def _control_title(control: ControlState) -> str:
+        title = control.meta.get("title") or control.meta.get("name")
+        if isinstance(title, str) and title.strip():
+            return title.strip()
+        if isinstance(title, dict):
+            for language in ("en", "ru"):
+                value = title.get(language)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+        return control.control_id

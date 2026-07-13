@@ -26,6 +26,11 @@
     "service_default": false,
     "overrides": {}
   },
+  "control_policy": {
+    "default_selected": true,
+    "default_heartbeat_sec": 60,
+    "devices": {}
+  },
   "max_modules": 256,
   "max_controls_per_module": 512,
   "max_pending_requests": 128,

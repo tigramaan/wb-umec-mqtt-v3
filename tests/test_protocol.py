@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from umec_agent.config import AgentConfig, LocalMqttConfig, PlatformMqttConfig
+from umec_agent.config import AgentConfig, ControlPolicy, ControlPolicyEntry, LocalMqttConfig, PlatformMqttConfig
 from umec_agent.local_wb import SnapshotError, WirenBoardSnapshot
 from umec_agent.protocol import ProtocolError, StateTracker, build_inventory, build_state
 
@@ -63,6 +63,8 @@ def test_inventory_contains_exact_deviceinfo_and_model_contract():
     assert "k1" in gpio_model["definition"]["parametersSchema"]
     assert "reboot" in gpio_model["definition"]["commandsSchema"]
     assert gpio_model["definition"]["commandsSchema"]["reboot"]["metadata"]["args"] == []
+    assert gpio_model["definition"]["commandsSchema"]["reboot"]["metadata"]["sourceId"] == "Reboot"
+    assert "publishPolicy" not in gpio_model["definition"]["commandsSchema"]["reboot"]["metadata"]
 
 
 def test_inventory_emits_canonical_module_display_names_from_wb_metadata():
@@ -364,3 +366,143 @@ def test_value_guards_for_finite_flag_and_base64():
     snap.devices["dev"].controls["Bad"].value = math.inf
     with pytest.raises(ProtocolError):
         build_state(config(), snap, message_id=4, mode=1, tracker=StateTracker())
+
+
+def selective_policy(**entries):
+    return ControlPolicy(
+        devices={
+            "wb-msw-v4_137": {
+                control_id: ControlPolicyEntry(**settings)
+                for control_id, settings in entries.items()
+            }
+        }
+    )
+
+
+def test_selected_controls_are_authoritative_in_schema_state_errors_and_command_map():
+    snap = snapshot()
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Hidden/meta/type", "temperature")
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Hidden", "99")
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Hidden/meta/error", "r")
+    policy = ControlPolicy(
+        devices={
+            "wb-msw-v4_137": {"Hidden": ControlPolicyEntry(selected=False)},
+            "wb-gpio": {
+                "K1": ControlPolicyEntry(selected=False),
+                "Reboot": ControlPolicyEntry(selected=False),
+            },
+        }
+    )
+    cfg = config(control_policy=policy)
+
+    inventory = build_inventory(cfg, snap, message_id=1, now=100)
+    models = {item["modelCode"]: item["definition"] for item in inventory["params"]["models"]}
+    msw_model_code = next(item["modelCode"] for item in inventory["params"]["modules"] if item["id"] == "wb-msw-v4_137")
+    gpio_model_code = next(item["modelCode"] for item in inventory["params"]["modules"] if item["id"] == "wb-gpio")
+    assert set(models[msw_model_code]["sensorsSchema"]) == {"temperature"}
+    assert models[gpio_model_code]["parametersSchema"] == {}
+    assert models[gpio_model_code]["commandsSchema"] == {}
+    metadata = models[msw_model_code]["sensorsSchema"]["temperature"]["metadata"]
+    assert metadata["sourceId"] == "Temperature"
+    assert metadata["publishPolicy"] == {"heartbeatSec": 60, "threshold": 0.0}
+
+    state = build_state(cfg, snap, message_id=2, mode=1, tracker=StateTracker(), now=100)
+    modules = {item["id"]: item for item in state["params"]["modules"]}
+    assert modules["wb-msw-v4_137"]["sensors"] == [{"code": "temperature", "number": 24.2}]
+    assert "sensor_disconnected" not in repr(state)
+    assert "parameters" not in modules["wb-gpio"]
+    assert snap.command_map(cfg.module_policy, cfg.control_policy) == {}
+
+
+def test_published_module_with_zero_selected_controls_keeps_empty_hub_child():
+    snap = snapshot()
+    policy = ControlPolicy(
+        devices={
+            "wb-msw-v4_137": {"Temperature": ControlPolicyEntry(selected=False)},
+            "wb-gpio": {
+                "K1": ControlPolicyEntry(selected=False),
+                "Reboot": ControlPolicyEntry(selected=False),
+            },
+        }
+    )
+    cfg = config(control_policy=policy)
+    inventory = build_inventory(cfg, snap, message_id=1, now=100)
+    assert {item["id"] for item in inventory["params"]["modules"]} == {"wb-msw-v4_137", "wb-gpio"}
+    module_codes = {item["id"]: item["modelCode"] for item in inventory["params"]["modules"]}
+    models = {item["modelCode"]: item["definition"] for item in inventory["params"]["models"]}
+    for model_code in module_codes.values():
+        assert models[model_code]["sensorsSchema"] == {}
+        assert models[model_code]["parametersSchema"] == {}
+        assert models[model_code]["commandsSchema"] == {}
+    full = build_state(cfg, snap, message_id=2, mode=1, tracker=StateTracker(), now=100)
+    assert all(set(module) == {"id", "online", "errors"} for module in full["params"]["modules"])
+
+
+def test_numeric_threshold_exact_change_and_heartbeat_use_last_admitted_value():
+    snap = WirenBoardSnapshot()
+    snap.update_topic("/devices/wb-msw-v4_137/meta/driver", "modbus")
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/type", "temperature")
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "20")
+    cfg = config(control_policy=selective_policy(Temperature={"heartbeat_sec": 60, "threshold": 1.0}))
+    tracker = StateTracker()
+
+    full = build_state(cfg, snap, message_id=1, mode=1, tracker=tracker, now=100)
+    assert full["params"]["modules"][0]["sensors"] == [{"code": "temperature", "number": 20}]
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "20.6")
+    assert build_state(cfg, snap, message_id=2, mode=0, tracker=tracker, now=110)["params"]["modules"] == []
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "20.9")
+    assert build_state(cfg, snap, message_id=3, mode=0, tracker=tracker, now=120)["params"]["modules"] == []
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "21.0")
+    emitted = build_state(cfg, snap, message_id=4, mode=0, tracker=tracker, now=130)
+    assert emitted["params"]["modules"][0]["sensors"] == [{"code": "temperature", "number": 21.0}]
+    assert build_state(cfg, snap, message_id=5, mode=0, tracker=tracker, now=189)["params"]["modules"] == []
+    heartbeat = build_state(cfg, snap, message_id=6, mode=0, tracker=tracker, now=190)
+    assert heartbeat["params"]["modules"][0]["sensors"] == [{"code": "temperature", "number": 21.0}]
+    assert heartbeat["params"]["timestamp"] == 190
+
+
+def test_boolean_and_text_controls_emit_on_exact_change_and_heartbeat_without_threshold_metadata():
+    snap = WirenBoardSnapshot()
+    snap.update_topic("/devices/wb-msw-v4_137/meta/driver", "modbus")
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Motion/meta/type", "switch")
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Motion", "false")
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Status/meta/type", "text")
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Status", "ok")
+    cfg = config(
+        control_policy=selective_policy(
+            Motion={"heartbeat_sec": 30},
+            Status={"heartbeat_sec": 30},
+        )
+    )
+    tracker = StateTracker()
+    inventory = build_inventory(cfg, snap, message_id=1, now=100)
+    model = next(item for item in inventory["params"]["models"] if item["modelCode"] != "wirenboard-controller")
+    for schema in model["definition"]["sensorsSchema"].values():
+        assert schema["metadata"]["publishPolicy"] == {"heartbeatSec": 30}
+
+    build_state(cfg, snap, message_id=2, mode=1, tracker=tracker, now=100)
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Motion", "true")
+    changed = build_state(cfg, snap, message_id=3, mode=0, tracker=tracker, now=101)
+    assert changed["params"]["modules"][0]["sensors"] == [{"code": "motion", "flag": 1}]
+    heartbeat = build_state(cfg, snap, message_id=4, mode=0, tracker=tracker, now=131)
+    assert {item["code"] for item in heartbeat["params"]["modules"][0]["sensors"]} == {"motion", "status"}
+
+
+def test_same_native_model_with_different_selected_sets_gets_authoritative_model_schemas():
+    snap = WirenBoardSnapshot()
+    for device_id in ("dev-a", "dev-b"):
+        snap.update_topic(f"/devices/{device_id}/meta/driver", "modbus")
+        snap.update_topic(f"/devices/{device_id}/meta/device_type", "shared-model")
+        snap.update_topic(f"/devices/{device_id}/controls/One/meta/type", "value")
+        snap.update_topic(f"/devices/{device_id}/controls/One", "1")
+        snap.update_topic(f"/devices/{device_id}/controls/Two/meta/type", "value")
+        snap.update_topic(f"/devices/{device_id}/controls/Two", "2")
+    cfg = config(
+        control_policy=ControlPolicy(devices={"dev-b": {"Two": ControlPolicyEntry(selected=False)}})
+    )
+    inventory = build_inventory(cfg, snap, message_id=1, now=100)
+    module_codes = {item["id"]: item["modelCode"] for item in inventory["params"]["modules"]}
+    assert module_codes["dev-a"] != module_codes["dev-b"]
+    models = {item["modelCode"]: item["definition"] for item in inventory["params"]["models"]}
+    assert set(models[module_codes["dev-a"]]["sensorsSchema"]) == {"one", "two"}
+    assert set(models[module_codes["dev-b"]]["sensorsSchema"]) == {"one"}

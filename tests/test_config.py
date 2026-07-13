@@ -36,6 +36,11 @@ def test_config_validation_defaults_service_devices_and_redacts_secrets(tmp_path
     assert redacted["web"]["access"] == "homeui"
     assert redacted["module_policy"]["physical_default"] is True
     assert redacted["module_policy"]["service_default"] is False
+    assert redacted["control_policy"] == {
+        "default_selected": True,
+        "default_heartbeat_sec": 60,
+        "devices": {},
+    }
     assert "secret-token" not in json.dumps(redacted)
     assert "***" not in json.dumps(redacted)
 
@@ -125,3 +130,72 @@ def test_module_policy_overrides_and_legacy_selected_modules_are_preserved(tmp_p
     )
     explicit = load_config(public, secret)
     assert explicit.module_policy.overrides == {"metrics": True, "wb-gpio": False}
+
+
+def test_control_policy_defaults_preserve_all_existing_controls_and_typed_overrides_round_trip(tmp_path):
+    public = tmp_path / "config.json"
+    secret = tmp_path / "secret.json"
+    secret.write_text("{}", encoding="utf-8")
+    base = {"platform": {"host": "iot.umec.space", "tenant": "tenant-a", "device_id": "wb"}}
+
+    public.write_text(json.dumps(base), encoding="utf-8")
+    migrated = load_config(public, secret)
+    assert migrated.control_policy.default_selected is True
+    assert migrated.control_policy.default_heartbeat_sec == 60
+    assert migrated.control_policy.selected("WB-MSWv4", "Temperature") is True
+    assert migrated.control_policy.heartbeat_sec("WB-MSWv4", "Temperature") == 60
+    assert migrated.control_policy.threshold("WB-MSWv4", "Temperature") == 0
+
+    public.write_text(
+        json.dumps(
+            {
+                **base,
+                "control_policy": {
+                    "default_selected": True,
+                    "default_heartbeat_sec": 90,
+                    "devices": {
+                        "WB-MSWv4": {
+                            "Temperature": {"selected": True, "heartbeat_sec": 120, "threshold": 0.25},
+                            "CO2": {"selected": False},
+                        }
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    configured = load_config(public, secret)
+    assert configured.control_policy.selected("WB-MSWv4", "CO2") is False
+    assert configured.control_policy.heartbeat_sec("WB-MSWv4", "Temperature") == 120
+    assert configured.control_policy.threshold("WB-MSWv4", "Temperature") == 0.25
+    assert configured.control_policy.heartbeat_sec("WB-MSWv4", "Humidity") == 90
+
+
+@pytest.mark.parametrize(
+    "control_policy,match",
+    [
+        ({"default_selected": "yes"}, "default_selected"),
+        ({"default_heartbeat_sec": 0}, "default_heartbeat_sec"),
+        ({"devices": []}, "devices"),
+        ({"devices": {"bad/id": {}}}, "device id"),
+        ({"devices": {"dev": {"ctrl": {"heartbeat_sec": 86401}}}}, "heartbeat_sec"),
+        ({"devices": {"dev": {"ctrl": {"threshold": -1}}}}, "finite and non-negative"),
+        ({"devices": {"dev": {"ctrl": {"threshold": float("nan")}}}}, "finite and non-negative"),
+        ({"devices": {"dev": {"ctrl": {"unknown": True}}}}, "unknown field"),
+    ],
+)
+def test_control_policy_rejects_malformed_and_unbounded_fields(tmp_path, control_policy, match):
+    public = tmp_path / "config.json"
+    secret = tmp_path / "secret.json"
+    secret.write_text("{}", encoding="utf-8")
+    public.write_text(
+        json.dumps(
+            {
+                "platform": {"host": "iot.umec.space", "tenant": "tenant-a", "device_id": "wb"},
+                "control_policy": control_policy,
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=match):
+        load_config(public, secret)

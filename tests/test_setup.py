@@ -48,6 +48,7 @@ def test_setup_reads_password_stdin_and_writes_expected_modes(tmp_path, monkeypa
     assert "token" not in json.dumps(public)
     assert public["web"] == {"enabled": True, "socket_path": "/run/wb-umec-mqtt-v3-agent/homeui.sock"}
     assert public["module_policy"] == {"physical_default": True, "service_default": False, "overrides": {}}
+    assert public["control_policy"] == {"default_selected": True, "default_heartbeat_sec": 60, "devices": {}}
     assert secret["platform"]["password"] == "secret-token"
     assert "web" not in secret
     generation = json.loads(pair_store._pointer_path(config_path.parent, config_path).read_text(encoding="utf-8"))["generation"]

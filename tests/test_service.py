@@ -9,7 +9,15 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from umec_agent.commands import CommandError, MAX_CODE_LENGTH, MAX_TARGET_ID_LENGTH, MAX_TEXT_LENGTH
-from umec_agent.config import AgentConfig, LocalMqttConfig, ModulePolicy, PlatformMqttConfig, WebUiConfig
+from umec_agent.config import (
+    AgentConfig,
+    ControlPolicy,
+    ControlPolicyEntry,
+    LocalMqttConfig,
+    ModulePolicy,
+    PlatformMqttConfig,
+    WebUiConfig,
+)
 from umec_agent.protocol import MessageIds
 import umec_agent.service as service_module
 from umec_agent.service import UmecAgentService
@@ -233,6 +241,33 @@ def test_module_target_isolation_and_ack_after_local_publish_acceptance():
     ack = json.loads(svc.platform_client.published[-1][1])
     assert ack == {"jsonrpc": "2.0", "id": 42, "result": {"accepted": 1}}
     assert svc.state.last_command_ts > 0
+
+
+def test_unselected_writable_control_is_denied_by_command_map():
+    svc = service(
+        control_policy=ControlPolicy(devices={"dev-b": {"Relay": ControlPolicyEntry(selected=False)}})
+    )
+    seed_relay(svc)
+
+    svc._on_platform_message(
+        None,
+        None,
+        msg(
+            {
+                "jsonrpc": "2.0",
+                "method": "commands",
+                "id": 142,
+                "params": {"timestamp": 1, "modules": [{"id": "dev-b", "parameters": [{"code": "relay", "str": "1"}]}]},
+            }
+        ),
+    )
+
+    assert svc.local_client.published == []
+    assert json.loads(svc.platform_client.published[-1][1]) == {
+        "jsonrpc": "2.0",
+        "id": 142,
+        "error": {"code": -32602, "message": "unsupported command target: dev-b/relay"},
+    }
 
 
 def test_local_publish_failure_returns_error_ack_and_no_success():
@@ -854,6 +889,52 @@ def test_module_policy_change_forces_full_state_even_when_values_are_unchanged()
             "errors": [],
         }
     ]
+
+
+def test_control_policy_change_resets_trackers_and_forces_selected_only_inventory_and_full_state():
+    svc = service(inventory_interval_sec=300, state_interval_sec=300)
+    seed_relay(svc)
+    svc._publish_due_messages()
+    assert svc.tracker.sent_values
+    svc.platform_client.published.clear()
+
+    updated = replace(
+        svc.config,
+        control_policy=ControlPolicy(devices={"dev-a": {"Relay": ControlPolicyEntry(selected=False)}}),
+    )
+    svc._config_updated(updated)
+    assert svc.tracker.sent_values == {}
+    svc._publish_due_messages()
+
+    inventory, state = platform_payloads(svc)
+    dev_a_code = next(item["modelCode"] for item in inventory["params"]["modules"] if item["id"] == "dev-a")
+    models = {item["modelCode"]: item["definition"] for item in inventory["params"]["models"]}
+    assert models[dev_a_code]["parametersSchema"] == {}
+    assert state["params"]["mode"] == 1
+    modules = {item["id"]: item for item in state["params"]["modules"]}
+    assert "parameters" not in modules["dev-a"]
+    assert modules["dev-b"]["parameters"] == [{"code": "relay", "str": "0"}]
+
+
+def test_control_heartbeat_is_scheduled_before_general_state_interval():
+    svc = service(inventory_interval_sec=300, state_interval_sec=300)
+    seed_relay(svc)
+    svc._publish_due_messages()
+    svc.platform_client.published.clear()
+    now = time.time()
+    svc.state.last_inventory_ts = now
+    svc.state.last_state_attempt_ts = now
+    svc.state.state_dirty = False
+    svc.state.full_state_dirty = False
+    svc.tracker.sent_at = {key: now - 61 for key in svc.tracker.sent_at}
+
+    svc._publish_due_messages()
+
+    assert platform_methods(svc) == ["state"]
+    state = platform_payloads(svc)[0]
+    assert state["params"]["mode"] == 0
+    assert {module["id"] for module in state["params"]["modules"]} == {"dev-a", "dev-b"}
+    assert all(module["parameters"] == [{"code": "relay", "str": "0"}] for module in state["params"]["modules"])
 
 
 def test_no_conn_platform_publish_is_transient_and_does_not_advance_cursors():

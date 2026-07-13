@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import itertools
 import math
 import time
@@ -34,20 +35,35 @@ class MessageIds:
 @dataclass
 class StateTracker:
     sent_values: dict[tuple[str, str, str], Any] = field(default_factory=dict)
+    sent_at: dict[tuple[str, str, str], float] = field(default_factory=dict)
     sent_online: dict[tuple[str, str], int] = field(default_factory=dict)
     active_errors: set[tuple[str, str]] = field(default_factory=set)
 
     def reset(self) -> None:
         self.sent_values.clear()
+        self.sent_at.clear()
         self.sent_online.clear()
         self.active_errors.clear()
 
     def clone(self) -> "StateTracker":
         return StateTracker(
             sent_values=dict(self.sent_values),
+            sent_at=dict(self.sent_at),
             sent_online=dict(self.sent_online),
             active_errors=set(self.active_errors),
         )
+
+    def heartbeat_due(self, config: AgentConfig, snapshot: WirenBoardSnapshot, now: float) -> bool:
+        for device in snapshot.module_devices(config.module_policy):
+            for control in snapshot.selected_controls(device, config.control_policy):
+                if control.is_command or not control.has_value:
+                    continue
+                section = "sensor" if control.is_sensor else "parameter"
+                key = (device.id, section, control.code)
+                sent_at = self.sent_at.get(key)
+                if sent_at is None or now - sent_at >= config.control_policy.heartbeat_sec(device.id, control.control_id):
+                    return True
+        return False
 
 
 def build_inventory(
@@ -58,9 +74,11 @@ def build_inventory(
     ack_enabled: int = 1,
     now: float | None = None,
 ) -> dict[str, Any]:
-    ts = int(now or time.time())
+    current_time = float(time.time() if now is None else now)
+    ts = int(current_time)
     devices = snapshot.module_devices(config.module_policy)
-    modules = [_device_info(device) for device in devices]
+    model_codes = _resolved_model_codes(devices, snapshot, config)
+    modules = [_device_info(device, model_codes[device.id]) for device in devices]
     message = _request("inventory", message_id)
     message["params"] = {
         "protocol": PROTOCOL_NAME,
@@ -72,7 +90,13 @@ def build_inventory(
             "modelCode": "wirenboard-controller",
         },
         "modules": modules,
-        "models": _build_models(devices, root_model_code="wirenboard-controller"),
+        "models": _build_models(
+            devices,
+            snapshot,
+            config,
+            model_codes,
+            root_model_code="wirenboard-controller",
+        ),
     }
     return message
 
@@ -91,7 +115,8 @@ def build_state(
         raise ProtocolError("state mode must be 0 or 1")
     if mode == 1 and tracker:
         tracker.reset()
-    ts = int(now or time.time())
+    current_time = float(time.time() if now is None else now)
+    ts = int(current_time)
     if root_online not in (0, 1):
         raise ProtocolError("root_online must be 0 or 1")
     device_state: dict[str, Any] = {"id": config.platform.device_id}
@@ -101,7 +126,15 @@ def build_state(
         device_state["online"] = root_online
     modules = []
     for device in snapshot.module_devices(config.module_policy):
-        entry = _module_state(device, mode=mode, tracker=tracker, root_online=root_online)
+        entry = _module_state(
+            device,
+            snapshot=snapshot,
+            config=config,
+            mode=mode,
+            tracker=tracker,
+            root_online=root_online,
+            now=current_time,
+        )
         if mode == 1 or _has_delta_content(entry):
             modules.append(entry)
     message = _request("state", message_id)
@@ -141,10 +174,10 @@ def _request(method: str, message_id: int | None) -> dict[str, Any]:
     return message
 
 
-def _device_info(device: DeviceState) -> dict[str, Any]:
+def _device_info(device: DeviceState, model_code: str) -> dict[str, Any]:
     info = {
         "id": device.id,
-        "modelCode": _model_code(device),
+        "modelCode": model_code,
     }
     if display_name := _display_title(device.title):
         info["displayName"] = display_name
@@ -176,7 +209,14 @@ def _model_code(device: DeviceState) -> str:
     return stable_code(str(device.meta.get("device_type") or device.meta.get("hw") or device.id))
 
 
-def _build_models(devices: list[DeviceState], *, root_model_code: str) -> list[dict[str, Any]]:
+def _build_models(
+    devices: list[DeviceState],
+    snapshot: WirenBoardSnapshot,
+    config: AgentConfig,
+    model_codes: dict[str, str],
+    *,
+    root_model_code: str,
+) -> list[dict[str, Any]]:
     models: dict[str, dict[str, Any]] = {
         root_model_code: {
             "modelCode": root_model_code,
@@ -189,7 +229,7 @@ def _build_models(devices: list[DeviceState], *, root_model_code: str) -> list[d
         }
     }
     for device in devices:
-        model_code = _model_code(device)
+        model_code = model_codes[device.id]
         model = models.setdefault(
             model_code,
             {
@@ -203,8 +243,8 @@ def _build_models(devices: list[DeviceState], *, root_model_code: str) -> list[d
             },
         )
         definition = model["definition"]
-        for control in sorted(device.controls.values(), key=lambda item: item.control_id):
-            schema = _control_schema(control)
+        for control in snapshot.selected_controls(device, config.control_policy):
+            schema = _control_schema(control, config)
             if control.is_sensor:
                 definition["sensorsSchema"].setdefault(control.code, schema)
             elif control.is_parameter:
@@ -214,30 +254,35 @@ def _build_models(devices: list[DeviceState], *, root_model_code: str) -> list[d
     return [models[key] for key in sorted(models)]
 
 
-def _control_schema(control: ControlState) -> dict[str, Any]:
-    schema_type = "string"
-    if control.control_type in ("temperature", "value", "voltage", "power", "current"):
-        schema_type = "number"
-    elif control.control_type in ("switch", "alarm"):
-        schema_type = "bool"
-    elif control.control_type == "base64":
-        schema_type = "base64"
+def _control_schema(control: ControlState, config: AgentConfig) -> dict[str, Any]:
+    metadata: dict[str, Any] = {
+        "sourceId": control.control_id,
+        "labelKey": control.label_key(),
+    }
+    if control.is_command:
+        metadata["args"] = []
+    else:
+        publish_policy: dict[str, Any] = {
+            "heartbeatSec": config.control_policy.heartbeat_sec(control.device_id, control.control_id),
+        }
+        if control.schema_type == "number":
+            publish_policy["threshold"] = config.control_policy.threshold(control.device_id, control.control_id)
+        metadata["publishPolicy"] = publish_policy
     return {
-        "type": schema_type,
-        "metadata": {
-            "sourceId": control.control_id,
-            "labelKey": control.label_key(),
-            **({"args": []} if control.is_command else {}),
-        },
+        "type": control.schema_type,
+        "metadata": metadata,
     }
 
 
 def _module_state(
     device: DeviceState,
     *,
+    snapshot: WirenBoardSnapshot,
+    config: AgentConfig,
     mode: int,
     tracker: StateTracker | None,
     root_online: int,
+    now: float,
 ) -> dict[str, Any]:
     module_id = device.id
     module_online = device.online if root_online else 0
@@ -249,16 +294,21 @@ def _module_state(
     sensors = []
     parameters = []
     errors = _device_errors(device, mode=mode, tracker=tracker)
-    for control in sorted(device.controls.values(), key=lambda item: item.control_id):
+    for control in snapshot.selected_controls(device, config.control_policy):
         control_errors = _control_errors(module_id, control, mode=mode, tracker=tracker)
-        should_send_sensor = control.is_sensor and _should_send_value(module_id, "sensor", control, mode, tracker)
+        should_send_sensor = control.is_sensor and _should_send_value(
+            module_id, "sensor", control, config, mode, tracker, now
+        )
         if control.is_sensor and (should_send_sensor or control_errors):
             sensor_entry = _sensor_entry(control) if should_send_sensor else {"code": control.code}
             if control_errors:
                 sensor_entry["errors"] = control_errors
             sensors.append(sensor_entry)
-        elif control.is_parameter and _should_send_value(module_id, "parameter", control, mode, tracker):
-            parameters.append({"code": control.code, "str": _string_value(control.value)})
+        elif control.is_parameter:
+            if _should_send_value(module_id, "parameter", control, config, mode, tracker, now):
+                parameters.append({"code": control.code, "str": _string_value(control.value)})
+            if control_errors:
+                errors.extend(control_errors)
         elif control_errors:
             errors.extend(control_errors)
     if sensors:
@@ -276,19 +326,31 @@ def _should_send_value(
     module_id: str,
     section: str,
     control: ControlState,
+    config: AgentConfig,
     mode: int,
     tracker: StateTracker | None,
+    now: float,
 ) -> bool:
     if not control.has_value:
         return False
-    value = _normalized_value(control)
+    value = _comparison_value(control)
     key = (module_id, section, control.code)
     if mode == 1 or tracker is None:
         if tracker:
             tracker.sent_values[key] = value
+            tracker.sent_at[key] = now
         return True
-    if tracker.sent_values.get(key) != value:
+    previous = tracker.sent_values.get(key)
+    changed = previous != value
+    if control.schema_type == "number" and previous is not None:
+        threshold = config.control_policy.threshold(module_id, control.control_id)
+        changed = abs(float(value) - float(previous)) >= threshold if threshold else value != previous
+    heartbeat = now - tracker.sent_at.get(key, 0.0) >= config.control_policy.heartbeat_sec(
+        module_id, control.control_id
+    )
+    if changed or heartbeat:
         tracker.sent_values[key] = value
+        tracker.sent_at[key] = now
         return True
     return False
 
@@ -318,6 +380,52 @@ def _normalized_value(control: ControlState) -> Any:
     if control.is_parameter:
         return _string_value(control.value)
     return tuple(sorted(_sensor_entry(control).items()))
+
+
+def _comparison_value(control: ControlState) -> Any:
+    if control.schema_type == "number":
+        value = control.value
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+            raise ProtocolError(f"non-finite numeric value for {control.device_id}/{control.control_id}")
+        return float(value)
+    return _normalized_value(control)
+
+
+def _resolved_model_codes(
+    devices: list[DeviceState],
+    snapshot: WirenBoardSnapshot,
+    config: AgentConfig,
+) -> dict[str, str]:
+    grouped: dict[str, list[DeviceState]] = {}
+    for device in devices:
+        grouped.setdefault(_model_code(device), []).append(device)
+    result: dict[str, str] = {}
+    for base_code, group in grouped.items():
+        signatures = {
+            device.id: tuple(
+                (
+                    control.control_id,
+                    control.code,
+                    control.schema_type,
+                    control.is_sensor,
+                    control.is_parameter,
+                    control.is_command,
+                    None if control.is_command else config.control_policy.heartbeat_sec(device.id, control.control_id),
+                    config.control_policy.threshold(device.id, control.control_id)
+                    if control.schema_type == "number" and not control.is_command
+                    else None,
+                )
+                for control in snapshot.selected_controls(device, config.control_policy)
+            )
+            for device in group
+        }
+        if len(set(signatures.values())) == 1:
+            result.update({device.id: base_code for device in group})
+            continue
+        for device in group:
+            digest = hashlib.sha256(device.id.encode("utf-8")).hexdigest()[:8]
+            result[device.id] = f"{base_code}__{stable_code(device.id)[:48]}_{digest}"
+    return result
 
 
 def _string_value(value: Any) -> str:

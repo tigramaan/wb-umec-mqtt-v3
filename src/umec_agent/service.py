@@ -100,6 +100,7 @@ class UmecAgentService:
             secret_path=secret_path,
             status_provider=self.runtime_status,
             modules_provider=self.module_summaries,
+            controls_provider=self.control_summaries,
             config_updated=self._config_updated,
         )
 
@@ -319,7 +320,7 @@ class UmecAgentService:
         if not local_connected:
             raise CommandError(-32050, "local MQTT not connected")
         with self.lock:
-            command_map = self.snapshot.command_map(self.config.module_policy)
+            command_map = self.snapshot.command_map(self.config.module_policy, self.config.control_policy)
         publish_plan: list[tuple[str, str]] = []
         for write in action.writes:
             if write.module_id is None:
@@ -362,9 +363,11 @@ class UmecAgentService:
                     or self.snapshot.inventory_dirty
                     or now - self.state.last_inventory_ts >= self.config.inventory_interval_sec
                 )
+                heartbeat_due = self.tracker.heartbeat_due(self.config, self.snapshot, now)
                 state_due = (
                     full_state_due
                     or self.state.state_dirty
+                    or heartbeat_due
                     or now - self.state.last_state_attempt_ts >= self.config.state_interval_sec
                 )
                 scheduling_reasons = []
@@ -374,6 +377,8 @@ class UmecAgentService:
                     scheduling_reasons.append("full_state_dirty")
                 if self.state.state_dirty:
                     scheduling_reasons.append("state_dirty")
+                if heartbeat_due:
+                    scheduling_reasons.append("control_heartbeat")
                 if now - self.state.last_state_attempt_ts >= self.config.state_interval_sec:
                     scheduling_reasons.append("state_interval")
             if inventory_due and self._publish_inventory():
@@ -590,14 +595,24 @@ class UmecAgentService:
         with self.lock:
             return self.snapshot.module_summaries(self.config.module_policy)
 
+    def control_summaries(self, device_id: str) -> dict[str, Any]:
+        with self.lock:
+            return self.snapshot.control_summaries(device_id, self.config.control_policy)
+
     def _config_updated(self, config: AgentConfig) -> None:
         with self.lock:
+            policy_changed = (
+                config.module_policy != self.config.module_policy
+                or config.control_policy != self.config.control_policy
+            )
             self.config = config
             self.snapshot.ignored_devices = set(config.ignored_devices)
             self.snapshot.include_virtual_devices = config.include_virtual_devices
             self.snapshot.service_devices = set(SERVICE_DEVICES).union(config.service_devices)
             self.snapshot.max_modules = config.max_modules
             self.snapshot.max_controls_per_module = config.max_controls_per_module
+            if policy_changed:
+                self.tracker.reset()
             self._mark_inventory_dirty_locked()
             self._mark_state_dirty_locked(full=True)
 

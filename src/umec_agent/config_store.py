@@ -23,6 +23,7 @@ PUBLIC_TOP_LEVEL = {
     "ignored_devices",
     "service_devices",
     "module_policy",
+    "control_policy",
     "max_modules",
     "max_controls_per_module",
     "max_pending_requests",

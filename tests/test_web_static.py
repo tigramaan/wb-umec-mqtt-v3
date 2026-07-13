@@ -18,8 +18,10 @@ def test_homeui_extension_manifest_contract():
         "GET /status",
         "GET /config",
         "GET /modules",
+        "GET /controls",
         "PUT /config",
         "PUT /modules",
+        "PUT /controls",
     }
 
 
@@ -45,6 +47,8 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert js.count('input(t("host")') == 1
     assert js.count('input(t("port")') == 1
     assert "export default UmecPage" in js
+    assert 'context.api.get(`/controls?deviceId=${encodeURIComponent(deviceId)}`)' in js
+    assert 'context.api.put("/controls"' in js
 
 
 def test_extension_language_control_follows_homeui_and_switches_locally_for_all_roles():
@@ -59,11 +63,41 @@ def test_extension_language_control_follows_homeui_and_switches_locally_for_all_
     assert 'aria-pressed="${state.language === "en"}"' in js
 
     handler = js.split('for (const button of root.querySelectorAll("[data-language]")) {', 1)[1]
-    handler = handler.split('for (const button of root.querySelectorAll("[data-module-id]")) {', 1)[0]
+    handler = handler.split("const bindDeviceHandlers", 1)[0]
     assert "context.isAdmin" not in handler
     assert "context.api" not in handler
-    assert "readForm(root, state.form);" in handler
+    assert "readControlForm(root, state.controls);" in handler
+    assert "readConfigForm(root, state.form);" in handler
     assert "state.language = button.dataset.language;" in handler
     assert "render();" in handler
     assert 'state.messageKey = "saved";' in js
-    assert "state.messageKey ? t(state.messageKey) : state.message" in js
+    assert "state.messageKey ?" in js
+
+
+def test_control_selector_has_large_device_ux_role_guards_and_responsive_inputs():
+    js = ENTRY.read_text(encoding="utf-8")
+
+    for marker in (
+        'name="controlSearch"',
+        "data-select-all",
+        "data-clear-selection",
+        "data-control-selected",
+        "data-threshold",
+        "data-heartbeat",
+        "data-save-controls",
+        "data-back",
+        "@media(max-width:900px)",
+        "@media(max-width:520px)",
+        "focus-visible",
+        "umec-native-id",
+        "umec-error",
+    ):
+        assert marker in js
+    assert 'control.valueType === "number"' in js
+    assert 'control.kind !== "command"' in js
+    assert "if (!context.isAdmin" in js
+    assert "operatorReadOnly" in js
+    assert "requestFailed" in js
+    assert "error.message" not in js
+    assert "—" not in js
+    assert "–" not in js

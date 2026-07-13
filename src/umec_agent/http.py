@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import socket
 import socketserver
@@ -10,9 +11,9 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
-from .config import AgentConfig, ModulePolicy, redacted_config
+from .config import AgentConfig, ControlPolicy, ControlPolicyEntry, ModulePolicy, redacted_config
 from .config_store import apply_config_update
 
 
@@ -34,6 +35,7 @@ class UmecHomeUiSocketServer:
         secret_path: Path,
         status_provider: Callable[[], dict[str, Any]],
         modules_provider: Callable[[], list[dict[str, Any]]] | None = None,
+        controls_provider: Callable[[str], dict[str, Any]] | None = None,
         config_updated: Callable[[AgentConfig], None] | None = None,
     ) -> None:
         self.config = config
@@ -41,6 +43,7 @@ class UmecHomeUiSocketServer:
         self.secret_path = secret_path
         self.status_provider = status_provider
         self.modules_provider = modules_provider or (lambda: [])
+        self.controls_provider = controls_provider or (lambda _device_id: {"device": {}, "controls": []})
         self.config_updated = config_updated
         self._lock = threading.RLock()
         self._httpd: BoundedUnixHTTPServer | None = None
@@ -116,6 +119,13 @@ class UmecHomeUiSocketServer:
                 if path == "/modules":
                     self._send_json(HTTPStatus.OK, {"modules": outer.modules_provider()}, no_store=True)
                     return
+                if path == "/controls":
+                    try:
+                        device_id = _query_device_id(self.path)
+                        self._send_json(HTTPStatus.OK, outer.controls_provider(device_id), no_store=True)
+                    except (ValueError, TypeError, OverflowError) as exc:
+                        self._send_error(HTTPStatus.BAD_REQUEST, "invalid_request", _safe_message(str(exc)))
+                    return
                 self._send_error(HTTPStatus.NOT_FOUND, "not_found", "Not found")
 
             def do_PUT(self) -> None:  # noqa: N802
@@ -142,6 +152,14 @@ class UmecHomeUiSocketServer:
                     if path == "/modules":
                         config = outer.update_modules(payload)
                         self._send_json(HTTPStatus.OK, {"config": extension_config_payload(config), "modules": outer.modules_provider()}, no_store=True)
+                        return
+                    if path == "/controls":
+                        _config, controls = outer.update_controls(payload)
+                        self._send_json(
+                            HTTPStatus.OK,
+                            {"controls": controls["controls"], "device": controls["device"]},
+                            no_store=True,
+                        )
                         return
                     self._send_error(HTTPStatus.NOT_FOUND, "not_found", "Not found")
                 except json.JSONDecodeError:
@@ -255,6 +273,93 @@ class UmecHomeUiSocketServer:
                 self.config_updated(result.config)
             return result.config
 
+    def update_controls(self, payload: dict[str, Any]) -> tuple[AgentConfig, dict[str, Any]]:
+        unknown = sorted(set(payload) - {"deviceId", "controls"})
+        if unknown:
+            raise ValueError(f"request contains unknown field: {unknown[0]}")
+        device_id = payload.get("deviceId")
+        if not isinstance(device_id, str) or not device_id or len(device_id) > 255 or "/" in device_id:
+            raise ValueError("deviceId must be a bounded native device id")
+        updates = payload.get("controls")
+        if not isinstance(updates, list) or not updates:
+            raise ValueError("controls must be a non-empty array")
+        with self._lock:
+            current_summary = self.controls_provider(device_id)
+            known = {item["id"]: item for item in current_summary.get("controls", [])}
+            if len(updates) > len(known):
+                raise ValueError("controls contains too many entries")
+            seen: set[str] = set()
+            parsed: dict[str, ControlPolicyEntry] = {}
+            for index, update in enumerate(updates):
+                if not isinstance(update, dict):
+                    raise ValueError(f"controls[{index}] must be an object")
+                control_id = update.get("id")
+                if not isinstance(control_id, str) or control_id not in known:
+                    raise ValueError(f"unknown control: {control_id}")
+                if control_id in seen:
+                    raise ValueError(f"duplicate control: {control_id}")
+                seen.add(control_id)
+                control = known[control_id]
+                allowed = {"id", "selected"} if control["kind"] == "command" else {"id", "selected", "heartbeatSec"}
+                if control.get("valueType") == "number" and control["kind"] != "command":
+                    allowed.add("threshold")
+                extra = sorted(set(update) - allowed)
+                if extra:
+                    raise ValueError(f"control {control_id} contains disallowed field: {extra[0]}")
+                selected = update.get("selected")
+                if not isinstance(selected, bool):
+                    raise ValueError(f"control {control_id} selected must be a boolean")
+                if control["kind"] == "command":
+                    entry = ControlPolicyEntry(selected=selected)
+                else:
+                    heartbeat = update.get("heartbeatSec")
+                    if isinstance(heartbeat, bool) or not isinstance(heartbeat, int) or not 1 <= heartbeat <= 86400:
+                        raise ValueError(f"control {control_id} heartbeatSec must be an integer 1..86400")
+                    threshold: float | None = None
+                    if control.get("valueType") == "number":
+                        raw_threshold = update.get("threshold")
+                        if isinstance(raw_threshold, bool) or not isinstance(raw_threshold, (int, float)):
+                            raise ValueError(f"control {control_id} threshold must be a number")
+                        threshold = float(raw_threshold)
+                        if not math.isfinite(threshold) or threshold < 0:
+                            raise ValueError(f"control {control_id} threshold must be finite and non-negative")
+                    entry = ControlPolicyEntry(
+                        selected=selected,
+                        heartbeat_sec=heartbeat,
+                        threshold=threshold,
+                    )
+                parsed[control_id] = _canonical_control_entry(self.config.control_policy, entry)
+
+            devices = {key: dict(value) for key, value in self.config.control_policy.devices.items()}
+            device_entries = dict(devices.get(device_id, {}))
+            for control_id, entry in parsed.items():
+                if entry == ControlPolicyEntry():
+                    device_entries.pop(control_id, None)
+                else:
+                    device_entries[control_id] = entry
+            if device_entries:
+                devices[device_id] = dict(sorted(device_entries.items()))
+            else:
+                devices.pop(device_id, None)
+            updated = replace(
+                self.config,
+                control_policy=ControlPolicy(
+                    default_selected=self.config.control_policy.default_selected,
+                    default_heartbeat_sec=self.config.control_policy.default_heartbeat_sec,
+                    devices=dict(sorted(devices.items())),
+                ),
+            )
+            result = apply_config_update(
+                current=self.config,
+                payload={"config": {"control_policy": redacted_config(updated)["control_policy"]}},
+                config_path=self.config_path,
+                secret_path=self.secret_path,
+            )
+            self.config = result.config
+            if self.config_updated is not None:
+                self.config_updated(result.config)
+            return result.config, self.controls_provider(device_id)
+
 
 class BoundedUnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
@@ -356,6 +461,24 @@ def _send_overload(request: socket.socket) -> None:
 
 def _path(raw_path: str) -> str:
     return urlsplit(raw_path).path
+
+
+def _query_device_id(raw_path: str) -> str:
+    query = parse_qs(urlsplit(raw_path).query, keep_blank_values=True, strict_parsing=True)
+    if set(query) != {"deviceId"} or len(query["deviceId"]) != 1:
+        raise ValueError("exactly one deviceId query parameter is required")
+    device_id = query["deviceId"][0]
+    if not device_id or len(device_id) > 255 or "/" in device_id or "\x00" in device_id:
+        raise ValueError("deviceId must be a bounded native device id")
+    return device_id
+
+
+def _canonical_control_entry(policy: ControlPolicy, entry: ControlPolicyEntry) -> ControlPolicyEntry:
+    return ControlPolicyEntry(
+        selected=None if entry.selected == policy.default_selected else entry.selected,
+        heartbeat_sec=None if entry.heartbeat_sec in (None, policy.default_heartbeat_sec) else entry.heartbeat_sec,
+        threshold=None if entry.threshold in (None, 0.0) else entry.threshold,
+    )
 
 
 def _is_json_content_type(value: str) -> bool:
