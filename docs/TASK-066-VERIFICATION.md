@@ -29,7 +29,7 @@ performed.
 
 `dist/wb-umec-mqtt-v3-agent_0.2.9_all.deb`
 
-SHA-256: `233f48635253135f2c1cdcd753bc03ed91324a136b770b39ae7c06dcaf902f43`
+SHA-256: `c2941ab6a940c0535b436755676f2bef2f24e132bc8b2a30d1b0bc1bc126be80`
 
 Two consecutive deterministic builds produced the same SHA-256.
 
