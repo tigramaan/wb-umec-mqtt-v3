@@ -172,7 +172,7 @@ its matching backend, the operator receives one application artifact and runs
 one install command:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.2.5_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.2.6_all.deb
 ```
 
 APT installs the agent and resolves the HomeUI packages from the configured
@@ -205,7 +205,6 @@ wb-umec-mqtt-v3-agent-setup \
   --device-id wb-controller-v3 \
   --username mqtt-user \
   --password-stdin
-systemctl enable --now wb-umec-mqtt-v3-agent
 ```
 
 The setup command writes the MQTT password only to the secret generation and
@@ -214,6 +213,18 @@ Python bytecode only from `/usr/lib/python3/dist-packages/umec_agent/__pycache__
 manual cache cleanup is not required on a clean controller. Legacy web token
 and bind-host settings are ignored during migration and are not written by new
 saves.
+
+On a fresh install, the Debian maintainer script enables and starts
+`wb-umec-mqtt-v3-agent.service`. On upgrade, an enabled service is restarted so
+it loads the new code. The standard `deb-systemd-helper` and
+`deb-systemd-invoke` paths preserve an administrator-disabled service and obey
+`policy-rc.d`; an explicitly masked unit is never unmasked. Service-management
+errors are non-fatal, as in debhelper-generated maintainer scripts, so a package
+does not remain half-configured on a non-systemd/chroot system. On a controller,
+an inactive unit after installation is therefore an explicit policy decision or
+an operational error to inspect with `systemctl status` and the journal. The
+agent continues to expose HomeUI only through its Unix socket and does not start
+a public HTTP listener.
 Existing `module_policy.overrides` and legacy `selected_modules` migration
 overrides are preserved and still win over defaults. On upgrade to `0.2.1`,
 previously auto-published service or unknown modules are excluded from new
@@ -275,7 +286,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.5_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.6_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes. It also rejects staged Python packages with missing relative imports.

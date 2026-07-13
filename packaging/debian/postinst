@@ -1,8 +1,30 @@
 #!/bin/sh
 set -e
 
-if command -v systemctl >/dev/null 2>&1; then
-  systemctl daemon-reload || true
+unit=wb-umec-mqtt-v3-agent.service
+
+if [ "$1" = "configure" ]; then
+  if command -v deb-systemd-helper >/dev/null 2>&1; then
+    # was-enabled defaults to true on first install. On upgrades it preserves
+    # an administrator's explicit disable; deliberately do not unmask here.
+    if deb-systemd-helper --quiet was-enabled "$unit"; then
+      deb-systemd-helper enable "$unit" >/dev/null || true
+    else
+      deb-systemd-helper update-state "$unit" >/dev/null || true
+    fi
+  fi
+
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --system daemon-reload >/dev/null || true
+    if command -v deb-systemd-invoke >/dev/null 2>&1; then
+      if [ -n "$2" ]; then
+        action=restart
+      else
+        action=start
+      fi
+      deb-systemd-invoke "$action" "$unit" >/dev/null || true
+    fi
+  fi
 fi
 
 rm -rf /usr/lib/python3/dist-packages/umec_agent/__pycache__

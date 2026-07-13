@@ -78,6 +78,61 @@ def _built_deb(out: Path) -> Path:
     return out / f"wb-umec-mqtt-v3-agent_{_project_version()}_all.deb"
 
 
+def _write_maintainer_command_stub(bin_dir: Path, name: str) -> None:
+    variable = "STUB_" + name.upper().replace("-", "_") + "_EXIT"
+    script = (
+        "#!/bin/sh\n"
+        f"printf '{name}' >> \"$COMMAND_LOG\"\n"
+        "for arg do printf ' <%s>' \"$arg\" >> \"$COMMAND_LOG\"; done\n"
+        "printf '\\n' >> \"$COMMAND_LOG\"\n"
+    )
+    if name == "deb-systemd-helper":
+        script += (
+            "action=$1\n"
+            "[ \"$action\" = --quiet ] && action=$2\n"
+            "if [ \"$action\" = was-enabled ]; then\n"
+            "  exit \"${STUB_WAS_ENABLED_EXIT:-0}\"\n"
+            "fi\n"
+        )
+    script += f'exit "${{{variable}:-0}}"\n'
+    path = bin_dir / name
+    path.write_text(script, encoding="utf-8")
+    path.chmod(0o755)
+
+
+def _run_postinst(
+    tmp_path: Path,
+    *args: str,
+    systemctl: bool = True,
+    was_enabled: bool = True,
+    failures: tuple[str, ...] = (),
+):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    commands = ["deb-systemd-helper", "deb-systemd-invoke", "rm"]
+    if systemctl:
+        commands.append("systemctl")
+    for name in commands:
+        _write_maintainer_command_stub(bin_dir, name)
+
+    log = tmp_path / "commands.log"
+    env = {
+        "PATH": str(bin_dir),
+        "COMMAND_LOG": str(log),
+        "STUB_WAS_ENABLED_EXIT": "0" if was_enabled else "1",
+    }
+    for name in failures:
+        env["STUB_" + name.upper().replace("-", "_") + "_EXIT"] = "1"
+    result = subprocess.run(
+        ["/bin/sh", "packaging/debian/postinst", *args],
+        check=False,
+        text=True,
+        capture_output=True,
+        env=env,
+    )
+    return result, log.read_text(encoding="utf-8").splitlines()
+
+
 def _clean_package_env(root: Path, paho_stub: Path, home: Path) -> dict[str, str]:
     return {
         "HOME": str(home),
@@ -200,6 +255,62 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "rm -rf /usr/lib/python3/dist-packages/umec_agent/__pycache__" in postinst_text
     assert "find /usr/lib/python3/dist-packages" not in postinst_text
     assert "rm -rf /usr/lib/python3/dist-packages/__pycache__" not in postinst_text
+
+
+def test_postinst_first_install_enables_reloads_and_starts(tmp_path):
+    result, commands = _run_postinst(tmp_path, "configure")
+
+    assert result.returncode == 0, result.stderr
+    assert commands == [
+        "deb-systemd-helper <--quiet> <was-enabled> <wb-umec-mqtt-v3-agent.service>",
+        "deb-systemd-helper <enable> <wb-umec-mqtt-v3-agent.service>",
+        "systemctl <--system> <daemon-reload>",
+        "deb-systemd-invoke <start> <wb-umec-mqtt-v3-agent.service>",
+        "rm <-rf> </usr/lib/python3/dist-packages/umec_agent/__pycache__>",
+    ]
+
+
+def test_postinst_upgrade_reloads_and_restarts_enabled_service(tmp_path):
+    result, commands = _run_postinst(tmp_path, "configure", "0.2.5")
+
+    assert result.returncode == 0, result.stderr
+    assert "deb-systemd-helper <enable> <wb-umec-mqtt-v3-agent.service>" in commands
+    assert "systemctl <--system> <daemon-reload>" in commands
+    assert "deb-systemd-invoke <restart> <wb-umec-mqtt-v3-agent.service>" in commands
+    assert not any("<start>" in command for command in commands)
+
+
+def test_postinst_upgrade_preserves_disabled_or_masked_policy(tmp_path):
+    result, commands = _run_postinst(tmp_path, "configure", "0.2.5", was_enabled=False)
+
+    assert result.returncode == 0, result.stderr
+    assert "deb-systemd-helper <update-state> <wb-umec-mqtt-v3-agent.service>" in commands
+    assert not any("<enable>" in command for command in commands)
+    # deb-systemd-invoke applies policy-rc.d and skips a disabled/masked inactive unit.
+    assert "deb-systemd-invoke <restart> <wb-umec-mqtt-v3-agent.service>" in commands
+
+
+def test_postinst_without_systemctl_is_nonfatal_and_does_not_invoke_service(tmp_path):
+    result, commands = _run_postinst(tmp_path, "configure", systemctl=False)
+
+    assert result.returncode == 0, result.stderr
+    assert "deb-systemd-helper <enable> <wb-umec-mqtt-v3-agent.service>" in commands
+    assert not any(command.startswith("systemctl ") for command in commands)
+    assert not any(command.startswith("deb-systemd-invoke ") for command in commands)
+
+
+def test_postinst_service_management_failures_are_nonfatal(tmp_path):
+    result, commands = _run_postinst(
+        tmp_path,
+        "configure",
+        failures=("deb-systemd-helper", "systemctl", "deb-systemd-invoke"),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "deb-systemd-helper <enable> <wb-umec-mqtt-v3-agent.service>" in commands
+    assert "systemctl <--system> <daemon-reload>" in commands
+    assert "deb-systemd-invoke <start> <wb-umec-mqtt-v3-agent.service>" in commands
+    assert commands[-1] == "rm <-rf> </usr/lib/python3/dist-packages/umec_agent/__pycache__>"
 
 
 def test_debian_package_apt_dependency_resolution(tmp_path):
