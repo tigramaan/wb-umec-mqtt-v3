@@ -179,6 +179,11 @@ does not print generated WebUI tokens.
 
 ## Build And Test
 
+The Debian package depends on `python3-paho-mqtt (>= 1.5.1-1)`, matching the
+stock Paho package on WirenBoard Debian 11. The runtime keeps explicit callback
+compatibility for both the Paho 1.x callback shape and Paho 2.x
+`CallbackAPIVersion.VERSION2`.
+
 Run unit tests:
 
 ```bash

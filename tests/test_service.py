@@ -95,6 +95,7 @@ class FakePahoClient:
 
 
 class FakePahoV1:
+    __version__ = "1.5.1"
     MQTT_ERR_SUCCESS = 0
     MQTT_ERR_NO_CONN = 4
     Client = FakePahoClient
