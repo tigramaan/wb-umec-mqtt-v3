@@ -1,5 +1,6 @@
 import gzip
 import io
+import os
 import re
 import subprocess
 import tarfile
@@ -31,6 +32,28 @@ def _tar_names(blob):
 def _control_text(blob):
     with tarfile.open(fileobj=io.BytesIO(gzip.decompress(blob))) as tar:
         return tar.extractfile("control").read().decode("utf-8")
+
+
+def _extract_data_tree(deb: Path, dest: Path) -> None:
+    members = _ar_members(deb)
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(members["data.tar.gz"]))) as tar:
+        tar.extractall(dest)
+
+
+def _write_paho_stub(root: Path) -> Path:
+    package = root / "paho/mqtt"
+    package.mkdir(parents=True)
+    (root / "paho/__init__.py").write_text("", encoding="utf-8")
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "client.py").write_text(
+        "MQTT_ERR_SUCCESS = 0\n"
+        "MQTT_ERR_NO_CONN = 4\n"
+        "class Client:\n"
+        "    def __init__(self, *args, **kwargs):\n"
+        "        pass\n",
+        encoding="utf-8",
+    )
+    return root
 
 
 REMOVED_PACKAGE_PATHS = (
@@ -99,6 +122,35 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "python3-paho-mqtt (>= 1.5.1-1)" in control_text
     assert "python3-paho-mqtt (>= 1.6)" not in control_text
     assert "python3-paho-mqtt (>= 2.0)" not in control_text
+
+
+def test_debian_package_service_module_imports_from_installed_tree(tmp_path):
+    out = tmp_path / "dist"
+    subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
+    deb = out / "wb-umec-mqtt-v3-agent_0.1.0_all.deb"
+
+    root = tmp_path / "installed"
+    _extract_data_tree(deb, root)
+    package_dir = root / "usr/lib/python3/dist-packages/umec_agent"
+    assert (package_dir / "http.py").is_file()
+    assert not (package_dir / ("http_" + "api.py")).exists()
+
+    result = subprocess.run(
+        ["python3", "-m", "umec_agent.service", "--help"],
+        check=True,
+        text=True,
+        capture_output=True,
+        env={
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join(
+                [
+                    str(root / "usr/lib/python3/dist-packages"),
+                    str(_write_paho_stub(tmp_path / "paho-stub")),
+                ]
+            ),
+        },
+    )
+    assert "Run UMEC MQTT v3 WirenBoard agent" in result.stdout
 
 
 def test_debian_package_excludes_removed_control_surface(tmp_path):
