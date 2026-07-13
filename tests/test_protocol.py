@@ -49,6 +49,8 @@ def test_inventory_contains_exact_deviceinfo_and_model_contract():
     assert {module["id"] for module in params["modules"]} == {"wb-gpio", "wb-msw-v4_137"}
     assert all("name" not in module and "controls" not in module for module in params["modules"])
     assert all("modelCode" in module for module in params["modules"])
+    assert next(module for module in params["modules"] if module["id"] == "wb-msw-v4_137")["displayName"] == "WB-MSWv4 #137"
+    assert "displayName" not in next(module for module in params["modules"] if module["id"] == "wb-gpio")
     for model in params["models"]:
         assert "modelCode" in model
         assert "vendorCode" not in model
@@ -61,6 +63,87 @@ def test_inventory_contains_exact_deviceinfo_and_model_contract():
     assert "k1" in gpio_model["definition"]["parametersSchema"]
     assert "reboot" in gpio_model["definition"]["commandsSchema"]
     assert gpio_model["definition"]["commandsSchema"]["reboot"]["metadata"]["args"] == []
+
+
+def test_inventory_emits_canonical_module_display_names_from_wb_metadata():
+    snap = WirenBoardSnapshot()
+    snap.update_topic("/devices/WB-MSWv4/meta/name", "WB-MSW v.4 137", ts=100)
+    snap.update_topic("/devices/WB-MSWv4/meta/driver", "modbus", ts=100)
+    snap.update_topic("/devices/WB-MSWv4/controls/Temperature/meta/type", "temperature", ts=100)
+    snap.update_topic("/devices/WB-MSWv4/controls/Temperature/meta/readonly", "true", ts=100)
+    snap.update_topic("/devices/WB-MSWv4/controls/Temperature", "24.2", ts=100)
+    snap.update_topic("/devices/wb-modbus-0-0/meta/name", "CHINT DDSU666", ts=100)
+    snap.update_topic("/devices/wb-modbus-0-0/meta/driver", "modbus", ts=100)
+    snap.update_topic("/devices/wb-modbus-0-0/meta/device_type", "chint-ddsu666", ts=100)
+    snap.update_topic("/devices/wb-modbus-0-0/controls/Voltage/meta/type", "voltage", ts=100)
+    snap.update_topic("/devices/wb-modbus-0-0/controls/Voltage/meta/readonly", "true", ts=100)
+    snap.update_topic("/devices/wb-modbus-0-0/controls/Voltage", "231.5", ts=100)
+
+    modules = {module["id"]: module for module in build_inventory(config(), snap, message_id=1, now=200)["params"]["modules"]}
+
+    assert modules["WB-MSWv4"]["displayName"] == "WB-MSW v.4 137"
+    assert modules["WB-MSWv4"]["modelCode"] == "wb_mswv4"
+    assert modules["wb-modbus-0-0"]["displayName"] == "CHINT DDSU666"
+    assert modules["wb-modbus-0-0"]["modelCode"] == "chint_ddsu666"
+    assert "name" not in modules["WB-MSWv4"]
+    assert "name" not in modules["wb-modbus-0-0"]
+
+
+def test_inventory_display_name_is_unicode_safe_bounded_and_omitted_when_unsafe():
+    snap = WirenBoardSnapshot()
+    fixtures = {
+        "unicode-module": "Счетчик 5",
+        "blank-module": "   ",
+        "unsafe-module": "bad/topic",
+        "overlong-module": "A" * 129,
+        "control-module": "bad\u0007title",
+    }
+    for device_id, title in fixtures.items():
+        snap.update_topic(f"/devices/{device_id}/meta/name", title, ts=100)
+        snap.update_topic(f"/devices/{device_id}/meta/driver", "modbus", ts=100)
+        snap.update_topic(f"/devices/{device_id}/controls/Status/meta/readonly", "true", ts=100)
+        snap.update_topic(f"/devices/{device_id}/controls/Status", "1", ts=100)
+
+    modules = {module["id"]: module for module in build_inventory(config(), snap, message_id=1, now=200)["params"]["modules"]}
+
+    assert modules["unicode-module"]["displayName"] == "Счетчик 5"
+    for device_id in ("blank-module", "unsafe-module", "overlong-module", "control-module"):
+        assert modules[device_id]["id"] == device_id
+        assert "displayName" not in modules[device_id]
+
+
+def test_inventory_display_metadata_preserves_stable_ids_and_excludes_sensitive_config():
+    snap = WirenBoardSnapshot()
+    snap.update_topic("/devices/wb-modbus-0-0/meta/name", "CHINT DDSU666", ts=100)
+    snap.update_topic("/devices/wb-modbus-0-0/meta/driver", "modbus", ts=100)
+    snap.update_topic("/devices/wb-modbus-0-0/controls/Voltage/meta/readonly", "true", ts=100)
+    snap.update_topic("/devices/wb-modbus-0-0/controls/Voltage", "231.5", ts=100)
+
+    message = build_inventory(
+        AgentConfig(
+            local_mqtt=LocalMqttConfig(username="local-user", password="local-secret"),
+            platform=PlatformMqttConfig(
+                host="iot.umec.space",
+                tenant="tenant-a",
+                device_id="wb-aw4otjo3-v3",
+                username="platform-user",
+                password="platform-secret",
+                tls=False,
+            ),
+        ),
+        snap,
+        message_id=1,
+        now=200,
+    )
+    module = message["params"]["modules"][0]
+    payload = repr(message)
+
+    assert module["id"] == "wb-modbus-0-0"
+    assert module["displayName"] == "CHINT DDSU666"
+    assert "local-secret" not in payload
+    assert "platform-secret" not in payload
+    assert "password" not in payload.lower()
+    assert "username" not in payload.lower()
 
 
 def test_module_local_code_collision_guard_and_equal_codes_in_two_modules():

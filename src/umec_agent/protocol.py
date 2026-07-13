@@ -5,6 +5,7 @@ import binascii
 import itertools
 import math
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -15,6 +16,7 @@ from .local_wb import ControlState, DeviceState, WirenBoardSnapshot, stable_code
 JSONRPC_VERSION = "2.0"
 PROTOCOL_NAME = "mqtt-connector-v3"
 SAFE_JSONRPC_ID_MAX = 9_007_199_254_740_991
+DISPLAY_TITLE_MAX_LENGTH = 128
 
 
 class ProtocolError(ValueError):
@@ -144,11 +146,30 @@ def _device_info(device: DeviceState) -> dict[str, Any]:
         "id": device.id,
         "modelCode": _model_code(device),
     }
+    if display_name := _display_title(device.title):
+        info["displayName"] = display_name
     if firmware := device.meta.get("fw_version") or device.meta.get("firmware"):
         info["firmwareVersion"] = str(firmware)
     if hw := device.meta.get("hw_version") or device.meta.get("hardware"):
         info["hardwareVersion"] = str(hw)
     return info
+
+
+def _display_title(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    title = " ".join(value.split())
+    if not title or len(title) > DISPLAY_TITLE_MAX_LENGTH:
+        return None
+    if any(unicodedata.category(ch)[0] == "C" for ch in title):
+        return None
+    if not any(ch.isalnum() for ch in title):
+        return None
+    for ch in title:
+        if ch.isalnum() or ch in " ._:#,+()[]-":
+            continue
+        return None
+    return title
 
 
 def _model_code(device: DeviceState) -> str:

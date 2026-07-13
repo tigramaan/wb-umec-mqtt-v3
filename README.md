@@ -18,9 +18,10 @@ routes.
   exists only for controlled test environments.
 - Sends PDF-shaped `inventory` with `protocol`, `protocols`, optional `ack`,
   integer UTC `timestamp`, primary `device`, `modules`, and `models`.
-- `DeviceInfo` contains only `id` plus optional model/version fields. Native
-  WB device IDs are module IDs. Controls are model schema and state entries,
-  not child modules.
+- `DeviceInfo` contains `id`, optional model/version fields, and module
+  `displayName` derived from validated WB discovery metadata. Native WB device
+  IDs are module IDs. Controls are model schema and state entries, not child
+  modules.
 - Module-local control codes are derived from the WB control ID only.
   Normalized collisions inside one module are rejected before publishing.
 - Read-only controls are sensors, writable non-pushbutton controls are
@@ -172,7 +173,7 @@ package and unit before installing this one:
 ```bash
 systemctl stop umec-agent 2>/dev/null || true
 apt-get purge umec-agent
-dpkg -i wb-umec-mqtt-v3-agent_0.2.2_all.deb
+dpkg -i wb-umec-mqtt-v3-agent_0.2.3_all.deb
 ```
 
 Configure v3 either through HomeUI at `integrations/umec-mqtt-v3` or with the
@@ -255,7 +256,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.2_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.3_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes.
