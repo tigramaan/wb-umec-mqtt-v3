@@ -50,7 +50,7 @@ def start_server(tmp_path):
             "pendingRequestCount": 0,
             "lastError": "redacted",
         },
-        web_root=__import__("pathlib").Path("packaging/root/usr/share/umec-agent/web").resolve(),
+        web_root=__import__("pathlib").Path("packaging/root/usr/share/wb-umec-mqtt-v3-agent/web").resolve(),
     )
     server.start()
     return server
@@ -87,7 +87,7 @@ def test_http_endpoints_auth_redaction_and_legacy_404(tmp_path):
 
         status, _headers, health = json_request(server, "/healthz", token=None)
         assert status == 200
-        assert health == {"ok": True, "service": "umec-agent", "protocol": "v3"}
+        assert health == {"ok": True, "service": "wb-umec-mqtt-v3-agent", "protocol": "v3"}
 
         for path in ("/api/v1/status", "/v1/config", "/api/v3/status"):
             status, _headers, payload = json_request(server, path, token=None)

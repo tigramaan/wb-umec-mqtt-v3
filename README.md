@@ -3,7 +3,7 @@
 Installable WirenBoard agent for publishing controller and device telemetry to
 the UMEC platform with the UMEC MQTT Connector Protocol v3.
 
-The package installs one stock systemd service for a clean MQTT v3 agent. The
+The package installs one stock systemd service, `wb-umec-mqtt-v3-agent`, for a clean MQTT v3 agent. The
 same process also serves a small authenticated HTTP WebUI for controller
 management. The WebUI is a v3-only operational surface; it does not provide
 UMEC MQTT v1 protocol, API, runtime, compatibility routes, topic mappings, or
@@ -55,15 +55,16 @@ fallback behavior.
 
 ## Configuration
 
-Public config is addressed as `/etc/umec/umec-agent.json`; secrets are
-addressed as `/etc/umec/umec-agent.secret.json` with mode `0600`. New writes
+Public config is addressed as `/etc/umec/wb-umec-mqtt-v3-agent.json`; secrets are
+addressed as `/etc/umec/wb-umec-mqtt-v3-agent.secret.json` with mode `0600`. New writes
 are stored as crash-consistent generations under `/etc/umec` and selected by a
 single atomic current-generation pointer.
 
 By default the agent includes physical devices and controller service devices
-`system`, `network`, and `wbrules` even when general virtual-device inclusion is
-disabled. `ignored_devices` is available for site-specific exclusions and has an
-empty default.
+`system` and `network` even when general virtual-device inclusion is disabled.
+It does not install or publish a virtual wb-rules UMEC control device.
+`ignored_devices` is available for site-specific exclusions and has an empty
+default.
 
 Important non-secret settings:
 
@@ -71,7 +72,7 @@ Important non-secret settings:
 {
   "include_virtual_devices": false,
   "ignored_devices": [],
-  "service_devices": ["system", "network", "wbrules"],
+  "service_devices": ["system", "network"],
   "max_modules": 256,
   "max_controls_per_module": 512,
   "max_pending_requests": 128,
@@ -94,10 +95,11 @@ The WebUI bind is explicit in public config:
 
 The default `0.0.0.0:8088` LAN bind exists because the controller package is
 required to include a WebUI. The config/status APIs require a dedicated WebUI
-bearer token stored only in `/etc/umec/umec-agent.secret.json`; static assets
+bearer token stored only in `/etc/umec/wb-umec-mqtt-v3-agent.secret.json`; static assets
 and `/healthz` are public. The agent does not open firewall rules and does not
 restart itself after a WebUI config save. A successful save returns
-`restartRequired` so an operator can restart the existing `umec-agent` service
+`restartRequired` so an operator can restart the existing
+`wb-umec-mqtt-v3-agent` service
 during an approved maintenance window.
 
 When the WebUI is enabled, a non-empty bounded bearer token is mandatory.
@@ -109,11 +111,11 @@ config until the process is restarted and reloads the files.
 
 Config saves validate the complete public+secret result before writing. The
 store writes the public and secret JSON for a new generation as private random
-temp files below `/etc/umec/.umec-agent.json.generations/`, loops until every
+temp files below `/etc/umec/.wb-umec-mqtt-v3-agent.json.generations/`, loops until every
 byte is written, applies exact modes (`0644` public, `0600` secret), flushes and
 `fsync`s both files, atomically places them at safe generation names, and
 `fsync`s the generation directory. Only after both files are durable does it
-write and `fsync` a small `/etc/umec/.umec-agent.json.current` manifest and
+write and `fsync` a small `/etc/umec/.wb-umec-mqtt-v3-agent.json.current` manifest and
 atomically replace that pointer, followed by an `/etc/umec` directory `fsync`.
 The pointer replacement is the only commit point: a failure before it leaves the
 previous active public+secret pair readable; a failure after it exposes the new
@@ -147,6 +149,33 @@ Do not install, restart services, change MQTT/Wi-Fi credentials, or send
 production platform traffic from development verification. Build and test
 locally first. Install on a real WirenBoard only during an approved live
 deployment window with the correct tenant credentials.
+
+## Clean Install And Migration
+
+On controllers that previously had the old UMEC Agent package, remove that
+package and unit before installing this one:
+
+```bash
+systemctl stop umec-agent 2>/dev/null || true
+apt-get purge umec-agent
+dpkg -i wb-umec-mqtt-v3-agent_0.1.0_all.deb
+```
+
+Configure v3 either through the WebUI on port `8088` or with the setup command:
+
+```bash
+wb-umec-mqtt-v3-agent-setup \
+  --host iot.umec.space \
+  --tenant tenant-a \
+  --device-id wb-controller-v3 \
+  --username mqtt-user \
+  --password-stdin \
+  --generate-web-token
+systemctl enable --now wb-umec-mqtt-v3-agent
+```
+
+The setup command writes the MQTT password only to the secret generation and
+does not print generated WebUI tokens.
 
 ## Build And Test
 

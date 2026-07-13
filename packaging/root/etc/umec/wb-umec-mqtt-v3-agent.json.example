@@ -21,7 +21,7 @@
   "state_interval_sec": 30,
   "include_virtual_devices": false,
   "ignored_devices": [],
-  "service_devices": ["system", "network", "wbrules"],
+  "service_devices": ["system", "network"],
   "max_modules": 256,
   "max_controls_per_module": 512,
   "max_pending_requests": 128,

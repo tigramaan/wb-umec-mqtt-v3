@@ -36,6 +36,10 @@ def _control_text(blob):
 REMOVED_PACKAGE_PATHS = (
     "etc/" + "wb-" + "rules/" + "umec_agent_" + "control.js",
     "usr/lib/python3/dist-packages/umec_agent/" + "http_" + "api.py",
+    "usr/bin/umec-agent",
+    "usr/bin/umec-agent-setup",
+    "etc/systemd/system/umec-agent.service",
+    "usr/share/umec-agent/web/index.html",
 )
 
 REMOVED_METADATA_TERMS = (
@@ -80,12 +84,15 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     data_members = _tar_names(members["data.tar.gz"])
     assert control_members["control"].mode == 0o644
     assert control_members["postinst"].mode == 0o755
-    assert data_members["usr/bin/umec-agent"].mode == 0o755
+    assert data_members["usr/bin/wb-umec-mqtt-v3-agent"].mode == 0o755
+    assert data_members["usr/bin/wb-umec-mqtt-v3-agent-setup"].mode == 0o755
     assert "usr/lib/python3/dist-packages/umec_agent/protocol.py" in data_members
     assert "usr/lib/python3/dist-packages/umec_agent/http.py" in data_members
-    assert "usr/share/umec-agent/web/index.html" in data_members
-    assert "usr/share/umec-agent/web/assets/app.js" in data_members
-    assert "usr/share/umec-agent/web/assets/app.css" in data_members
+    assert "etc/systemd/system/wb-umec-mqtt-v3-agent.service" in data_members
+    assert "etc/umec/wb-umec-mqtt-v3-agent.json.example" in data_members
+    assert "usr/share/wb-umec-mqtt-v3-agent/web/index.html" in data_members
+    assert "usr/share/wb-umec-mqtt-v3-agent/web/assets/app.js" in data_members
+    assert "usr/share/wb-umec-mqtt-v3-agent/web/assets/app.css" in data_members
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in data_members)
     control_text = _control_text(members["control.tar.gz"])
     assert "Version: 0.1.0" in control_text

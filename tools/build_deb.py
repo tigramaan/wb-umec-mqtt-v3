@@ -34,7 +34,7 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     package_path = out_dir / f"{PACKAGE}_{version()}_all.deb"
 
-    with tempfile.TemporaryDirectory(prefix="umec-deb-") as tmp_name:
+    with tempfile.TemporaryDirectory(prefix="wb-umec-mqtt-v3-agent-deb-") as tmp_name:
         tmp = Path(tmp_name)
         data_root = tmp / "data"
         control_root = tmp / "control"
@@ -55,8 +55,8 @@ def _stage_data(data_root: Path) -> None:
     package_dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(ROOT / "src" / "umec_agent", package_dst, dirs_exist_ok=True, ignore=_copy_ignore)
     for path in (
-        data_root / "usr" / "bin" / "umec-agent",
-        data_root / "usr" / "bin" / "umec-agent-setup",
+        data_root / "usr" / "bin" / "wb-umec-mqtt-v3-agent",
+        data_root / "usr" / "bin" / "wb-umec-mqtt-v3-agent-setup",
     ):
         path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
@@ -93,7 +93,7 @@ def _tar_gz(root: Path, arc_prefix: str) -> bytes:
             info.uname = "root"
             info.gname = "root"
             info.mtime = SOURCE_DATE_EPOCH
-            if arcname in ("usr/bin/umec-agent", "usr/bin/umec-agent-setup"):
+            if arcname in ("usr/bin/wb-umec-mqtt-v3-agent", "usr/bin/wb-umec-mqtt-v3-agent-setup"):
                 info.mode = 0o755
             elif arcname in ("postinst", "prerm", "postrm"):
                 info.mode = 0o755

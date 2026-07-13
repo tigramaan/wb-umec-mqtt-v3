@@ -10,7 +10,7 @@ from typing import Any
 CONTROL_VALUE_RE = re.compile(r"^/devices/([^/]+)/controls/([^/]+)$")
 CONTROL_META_RE = re.compile(r"^/devices/([^/]+)/controls/([^/]+)/meta/([^/]+)$")
 DEVICE_META_RE = re.compile(r"^/devices/([^/]+)/meta/([^/]+)$")
-SERVICE_DEVICES = frozenset(("system", "network", "wbrules"))
+SERVICE_DEVICES = frozenset(("system", "network"))
 
 
 class SnapshotError(ValueError):

@@ -8,8 +8,8 @@ from typing import Any
 from .config_pair_store import load_config_pair
 
 
-DEFAULT_CONFIG_PATH = Path("/etc/umec/umec-agent.json")
-DEFAULT_SECRET_PATH = Path("/etc/umec/umec-agent.secret.json")
+DEFAULT_CONFIG_PATH = Path("/etc/umec/wb-umec-mqtt-v3-agent.json")
+DEFAULT_SECRET_PATH = Path("/etc/umec/wb-umec-mqtt-v3-agent.secret.json")
 MAX_SECRET_LENGTH = 4096
 
 
@@ -51,7 +51,7 @@ class AgentConfig:
     state_interval_sec: int = 30
     include_virtual_devices: bool = False
     ignored_devices: tuple[str, ...] = field(default_factory=tuple)
-    service_devices: tuple[str, ...] = field(default=("system", "network", "wbrules"))
+    service_devices: tuple[str, ...] = field(default=("system", "network"))
     max_modules: int = 256
     max_controls_per_module: int = 512
     max_pending_requests: int = 128
@@ -206,7 +206,7 @@ def load_config_from_raw(public: dict[str, Any], secret: dict[str, Any] | None =
 
     service_devices = raw.get("service_devices")
     if service_devices is None:
-        service_tuple = ("system", "network", "wbrules")
+        service_tuple = ("system", "network")
     elif isinstance(service_devices, list) and all(isinstance(item, str) for item in service_devices):
         service_tuple = tuple(service_devices)
     else:

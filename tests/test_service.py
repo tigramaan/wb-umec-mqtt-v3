@@ -524,7 +524,7 @@ def test_webui_health_and_status_remain_available_while_platform_connecting(tmp_
         config(web=WebUiConfig(enabled=True, host="127.0.0.1", port=0, token="web-token")),
         config_path=tmp_path / "config.json",
         secret_path=tmp_path / "secret.json",
-        web_root=__import__("pathlib").Path("packaging/root/usr/share/umec-agent/web").resolve(),
+        web_root=__import__("pathlib").Path("packaging/root/usr/share/wb-umec-mqtt-v3-agent/web").resolve(),
     )
     svc.local_client = FakeClient()
     svc.platform_client = FakeClient()
@@ -549,7 +549,7 @@ def test_service_starts_and_stops_http_thread_with_existing_lifecycle(tmp_path):
         config(web=WebUiConfig(enabled=True, host="127.0.0.1", port=0, token="web-token")),
         config_path=tmp_path / "config.json",
         secret_path=tmp_path / "secret.json",
-        web_root=__import__("pathlib").Path("packaging/root/usr/share/umec-agent/web").resolve(),
+        web_root=__import__("pathlib").Path("packaging/root/usr/share/wb-umec-mqtt-v3-agent/web").resolve(),
     )
     svc.local_client = FakeClient()
     svc.platform_client = FakeClient()
@@ -651,7 +651,7 @@ def test_http_save_rotates_web_token_without_changing_active_mqtt_until_restart(
         active,
         config_path=tmp_path / "config.json",
         secret_path=tmp_path / "secret.json",
-        web_root=__import__("pathlib").Path("packaging/root/usr/share/umec-agent/web").resolve(),
+        web_root=__import__("pathlib").Path("packaging/root/usr/share/wb-umec-mqtt-v3-agent/web").resolve(),
     )
     svc.local_client = FakeClient()
     svc.platform_client = FakeClient()

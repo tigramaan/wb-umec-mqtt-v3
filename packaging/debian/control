@@ -5,6 +5,8 @@ Priority: optional
 Architecture: all
 Maintainer: UMEC <support@umec.space>
 Depends: python3, python3-paho-mqtt, systemd
+Conflicts: umec-agent
+Replaces: umec-agent
 Description: UMEC MQTT v3 agent for WirenBoard controllers
  Publishes WirenBoard controller inventory, state, commands, and configuration
  through the UMEC MQTT Connector Protocol v3 using a stock WirenBoard systemd

@@ -9,7 +9,7 @@ from umec_agent.config import AgentConfig, LocalMqttConfig, PlatformMqttConfig, 
 from umec_agent.http import UmecHttpServer
 
 
-WEB_ROOT = Path("packaging/root/usr/share/umec-agent/web").resolve()
+WEB_ROOT = Path("packaging/root/usr/share/wb-umec-mqtt-v3-agent/web").resolve()
 VISUAL_DESKTOP = Path("/tmp/umec-task-066-webui-desktop.png")
 VISUAL_MOBILE = Path("/tmp/umec-task-066-webui-mobile.png")
 

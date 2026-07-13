@@ -33,6 +33,9 @@ def test_service_devices_are_included_when_virtual_devices_are_disabled():
     snapshot.update_topic("/devices/system/meta/driver", "virtual")
     snapshot.update_topic("/devices/system/controls/Uptime/meta/readonly", "true")
     snapshot.update_topic("/devices/system/controls/Uptime", "10")
+    snapshot.update_topic("/devices/wbrules/meta/driver", "virtual")
+    snapshot.update_topic("/devices/wbrules/controls/Rule engine/meta/readonly", "true")
+    snapshot.update_topic("/devices/wbrules/controls/Rule engine", "1")
     snapshot.update_topic("/devices/ignored_virtual_device/controls/Status", "ok")
 
     assert [device.id for device in snapshot.module_devices()] == ["system"]

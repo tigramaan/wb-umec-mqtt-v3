@@ -15,7 +15,7 @@ from .config import AgentConfig, redacted_config
 from .config_store import apply_config_update
 
 
-DEFAULT_WEB_ROOT = Path("/usr/share/umec-agent/web")
+DEFAULT_WEB_ROOT = Path("/usr/share/wb-umec-mqtt-v3-agent/web")
 MAX_BODY_BYTES = 16384
 MAX_REQUEST_THREADS = 8
 REQUEST_BACKLOG = 16
@@ -59,7 +59,7 @@ class UmecHttpServer:
             handler = self._handler_class()
             self._httpd = BoundedThreadingHTTPServer((self.config.web.host, self.config.web.port), handler)
             self._httpd.timeout = 0.5
-            self._thread = threading.Thread(target=self._httpd.serve_forever, name="umec-http", daemon=True)
+            self._thread = threading.Thread(target=self._httpd.serve_forever, name="wb-umec-mqtt-v3-http", daemon=True)
             self._thread.start()
 
     def stop(self, timeout: float = 3.0) -> None:
@@ -78,7 +78,7 @@ class UmecHttpServer:
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
-            server_version = "umec-agent-http/3"
+            server_version = "wb-umec-mqtt-v3-agent-http/3"
             sys_version = ""
 
             def setup(self) -> None:
@@ -91,7 +91,7 @@ class UmecHttpServer:
             def do_GET(self) -> None:  # noqa: N802
                 path = _path(self.path)
                 if path == "/healthz":
-                    self._send_json(HTTPStatus.OK, {"ok": True, "service": "umec-agent", "protocol": "v3"})
+                    self._send_json(HTTPStatus.OK, {"ok": True, "service": "wb-umec-mqtt-v3-agent", "protocol": "v3"})
                     return
                 if path == "/api/v3/status":
                     if not self._require_auth():

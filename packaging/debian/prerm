@@ -2,7 +2,7 @@
 set -e
 
 if command -v systemctl >/dev/null 2>&1; then
-  systemctl stop umec-agent || true
+  systemctl stop wb-umec-mqtt-v3-agent || true
 fi
 
 exit 0

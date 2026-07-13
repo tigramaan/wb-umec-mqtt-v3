@@ -10,8 +10,8 @@ from umec_agent.config_pair_store import load_config_pair
 
 
 def _paths(tmp_path, monkeypatch):
-    config = tmp_path / "umec-agent.json"
-    secret = tmp_path / "umec-agent.secret.json"
+    config = tmp_path / "wb-umec-mqtt-v3-agent.json"
+    secret = tmp_path / "wb-umec-mqtt-v3-agent.secret.json"
     monkeypatch.setattr(setup, "CONFIG_PATH", config)
     monkeypatch.setattr(setup, "SECRET_PATH", secret)
     return config, secret

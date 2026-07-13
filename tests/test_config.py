@@ -27,7 +27,7 @@ def test_config_validation_defaults_service_devices_and_redacts_secrets(tmp_path
 
     config = load_config(public, secret)
     assert config.ignored_devices == ()
-    assert config.service_devices == ("system", "network", "wbrules")
+    assert config.service_devices == ("system", "network")
     assert config.max_payload_bytes == 65536
     assert config.max_p2d_entries == 128
     redacted = redacted_config(config)

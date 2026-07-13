@@ -8,8 +8,8 @@ dependencies = [
 ]
 
 [project.scripts]
-umec-agent = "umec_agent.service:main"
-umec-agent-setup = "umec_agent.setup:main"
+wb-umec-mqtt-v3-agent = "umec_agent.service:main"
+wb-umec-mqtt-v3-agent-setup = "umec_agent.setup:main"
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

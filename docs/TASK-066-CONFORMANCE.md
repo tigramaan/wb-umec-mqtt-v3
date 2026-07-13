@@ -6,9 +6,9 @@ OpenRemote, PostgreSQL, SSH, USB, or service restarts.
 
 ## HTTP WebUI
 
-- The Debian package includes a v3-only HTTP WebUI served by the existing
-  `umec-agent` process. No second daemon or service is added.
-- Packaged static assets live under `/usr/share/umec-agent/web/`; HTTP code
+- The Debian package includes a v3-only HTTP WebUI served by the
+  `wb-umec-mqtt-v3-agent` process. No second daemon or service is added.
+- Packaged static assets live under `/usr/share/wb-umec-mqtt-v3-agent/web/`; HTTP code
   lives in the `umec_agent` Python package.
 - Supported endpoints are `GET /`, `GET /healthz`, `GET /api/v3/status`,
   `GET /api/v3/config`, and `PUT /api/v3/config`.
@@ -51,6 +51,9 @@ OpenRemote, PostgreSQL, SSH, USB, or service restarts.
 - The default WebUI bind is explicit: enabled on `0.0.0.0:8088` because this
   controller package is required to include a LAN WebUI. API authentication is
   mandatory, and the package does not open firewall rules.
+- Public package, unit, command, setup command, config, secret, and static asset
+  paths use the `wb-umec-mqtt-v3-agent` name. The package conflicts with the
+  old `umec-agent` package so both control surfaces are not co-installed.
 - English and Russian labels are selected client-side; transport/status keys
   remain stable and are not localized in MQTT mapping.
 - The HTTP listener uses 8 daemon request workers, backlog 16, and a 2 second

@@ -31,7 +31,7 @@ from .protocol import (
 )
 
 
-LOGGER = logging.getLogger("umec-agent")
+LOGGER = logging.getLogger("wb-umec-mqtt-v3-agent")
 LOCAL_TOPICS = ("/devices/+/controls/#", "/devices/+/meta/#")
 
 
@@ -94,7 +94,7 @@ class UmecAgentService:
         self.http_server.start()
         self.local_client.loop_start()
         self.platform_client.loop_start()
-        LOGGER.info("UMEC agent started for %s/%s", self.config.platform.tenant, self.config.platform.device_id)
+        LOGGER.info("UMEC MQTT v3 agent started for %s/%s", self.config.platform.tenant, self.config.platform.device_id)
         try:
             while not self.stop_event.is_set():
                 self._publish_due_messages()

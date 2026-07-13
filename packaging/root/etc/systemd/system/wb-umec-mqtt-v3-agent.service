@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/umec-agent
+ExecStart=/usr/bin/wb-umec-mqtt-v3-agent
 Restart=always
 RestartSec=5
 User=root

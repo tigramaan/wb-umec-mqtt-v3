@@ -13,8 +13,8 @@ from .config import load_config_from_raw
 from .config_store import write_config_pair
 
 
-CONFIG_PATH = Path("/etc/umec/umec-agent.json")
-SECRET_PATH = Path("/etc/umec/umec-agent.secret.json")
+CONFIG_PATH = Path("/etc/umec/wb-umec-mqtt-v3-agent.json")
+SECRET_PATH = Path("/etc/umec/wb-umec-mqtt-v3-agent.secret.json")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> None:
         "state_interval_sec": 30,
         "include_virtual_devices": False,
         "ignored_devices": [],
-        "service_devices": ["system", "network", "wbrules"],
+        "service_devices": ["system", "network"],
         "max_modules": 256,
         "max_controls_per_module": 512,
         "max_pending_requests": 128,
@@ -108,7 +108,7 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Wrote secret store for {SECRET_PATH}")
     if generated_web_token:
         print(f"Generated WebUI bearer token stored in the secret generation for {SECRET_PATH}")
-    print("Run: systemctl restart umec-agent")
+    print("Run: systemctl restart wb-umec-mqtt-v3-agent")
 
 
 def _resolve_password(args: argparse.Namespace) -> str | None:
