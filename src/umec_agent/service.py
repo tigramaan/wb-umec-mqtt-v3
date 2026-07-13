@@ -48,6 +48,7 @@ class RuntimeState:
     ack_enabled: int = 1
     inventory_dirty: bool = True
     state_dirty: bool = False
+    full_state_dirty: bool = True
     last_platform_response: str | None = None
     last_platform_response_ts: float = 0.0
     last_command_ts: float = 0.0
@@ -216,6 +217,7 @@ class UmecAgentService:
         with self.lock:
             self.state.inventory_dirty = True
             self.state.state_dirty = True
+            self.state.full_state_dirty = True
         self._publish_due_messages(force_resync=True)
 
     def _on_platform_disconnect(
@@ -318,11 +320,21 @@ class UmecAgentService:
                 or self.snapshot.inventory_dirty
                 or now - self.state.last_inventory_ts >= self.config.inventory_interval_sec
             )
-            state_due = force_resync or self.state.state_dirty or now - self.state.last_state_ts >= self.config.state_interval_sec
+            state_due = (
+                force_resync
+                or self.state.full_state_dirty
+                or self.state.state_dirty
+                or now - self.state.last_state_ts >= self.config.state_interval_sec
+            )
+            full_state_due = force_resync or self.state.full_state_dirty
         if inventory_due:
-            self._publish_inventory()
+            if self._publish_inventory():
+                state_due = True
+                full_state_due = True
+                with self.lock:
+                    self.state.full_state_dirty = True
         if state_due:
-            self._publish_state(mode=1 if force_resync else 0)
+            self._publish_state(mode=1 if full_state_due else 0)
 
     def _publish_inventory(self) -> bool:
         with self.lock:
@@ -359,6 +371,8 @@ class UmecAgentService:
             self.tracker = candidate_tracker
             self.state.last_state_ts = time.time()
             self.state.state_dirty = False
+            if mode == 1:
+                self.state.full_state_dirty = False
         return True
 
     def _publish_d2p(self, message: dict[str, Any], *, kind: str) -> bool:
@@ -448,6 +462,7 @@ class UmecAgentService:
             self.snapshot.max_controls_per_module = config.max_controls_per_module
             self.state.inventory_dirty = True
             self.state.state_dirty = True
+            self.state.full_state_dirty = True
 
     def _redact_runtime_text(self, text: str) -> str:
         redacted = text

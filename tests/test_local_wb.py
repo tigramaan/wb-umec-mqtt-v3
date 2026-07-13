@@ -1,5 +1,5 @@
 from umec_agent.config import ModulePolicy
-from umec_agent.local_wb import WirenBoardSnapshot, coerce_payload, stable_code, wb_read_error
+from umec_agent.local_wb import WirenBoardSnapshot, coerce_payload, stable_code, wb_error_flags, wb_read_error
 
 
 MISCLASSIFIED_SERVICE_IDS = (
@@ -50,6 +50,36 @@ def test_wb_meta_error_r_is_read_or_device_error_flag():
     assert wb_read_error(1) is True
     assert wb_read_error(True) is True
     assert wb_read_error(False) is False
+
+
+def test_wb_error_flags_preserve_read_write_and_stale_status():
+    assert wb_error_flags("rwp") == {"r", "w", "p"}
+    assert wb_error_flags("p") == {"p"}
+    assert wb_error_flags("stale") == {"p"}
+    assert wb_error_flags("device did not respond") == {"r"}
+    assert wb_error_flags(None) == set()
+
+
+def test_snapshot_accepts_wb_aggregate_json_metadata():
+    snapshot = WirenBoardSnapshot()
+    snapshot.update_topic(
+        "/devices/wb-meter/meta",
+        b'{"driver":"wb-mqtt-serial","device_type":"meter","title":{"en":"Meter 7"}}',
+        retain=True,
+    )
+    snapshot.update_topic(
+        "/devices/wb-meter/controls/Voltage/meta",
+        b'{"type":"voltage","readonly":true}',
+        retain=True,
+    )
+    snapshot.update_topic("/devices/wb-meter/controls/Voltage", b"230.1", retain=True)
+
+    device = snapshot.module_devices()[0]
+    assert device.id == "wb-meter"
+    assert device.display_name() == "Meter 7"
+    assert device.meta["driver"] == "wb-mqtt-serial"
+    assert device.controls["Voltage"].control_type == "voltage"
+    assert device.controls["Voltage"].has_value is True
 
 
 def test_snapshot_collects_physical_device_controls():

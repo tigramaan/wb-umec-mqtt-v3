@@ -279,7 +279,7 @@ def _should_send_value(
     mode: int,
     tracker: StateTracker | None,
 ) -> bool:
-    if not control.fresh:
+    if not control.has_value:
         return False
     value = _normalized_value(control)
     key = (module_id, section, control.code)

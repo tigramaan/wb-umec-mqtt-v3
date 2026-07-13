@@ -1,0 +1,50 @@
+[
+  {
+    "topic": "/devices/WB-MSWv4/meta",
+    "payload": "{\"driver\":\"wb-mqtt-serial\",\"device_type\":\"WB-MSWv4\",\"title\":{\"en\":\"WB-MSW v.4 137\"}}",
+    "retain": true,
+    "ts": 100.0
+  },
+  {
+    "topic": "/devices/WB-MSWv4/controls/Temperature/meta",
+    "payload": "{\"type\":\"temperature\",\"readonly\":true,\"units\":\"deg C\"}",
+    "retain": true,
+    "ts": 100.1
+  },
+  {
+    "topic": "/devices/WB-MSWv4/controls/Temperature",
+    "payload": "23.7",
+    "retain": true,
+    "ts": 100.2
+  },
+  {
+    "topic": "/devices/WB-MSWv4/meta/error",
+    "payload": "",
+    "retain": true,
+    "ts": 100.3
+  },
+  {
+    "topic": "/devices/wb-modbus-0-0/meta",
+    "payload": "{\"driver\":\"wb-mqtt-serial\",\"device_type\":\"chint-ddsu666\",\"title\":{\"en\":\"CHINT DDSU666\"}}",
+    "retain": true,
+    "ts": 101.0
+  },
+  {
+    "topic": "/devices/wb-modbus-0-0/controls/Voltage/meta",
+    "payload": "{\"type\":\"voltage\",\"readonly\":true,\"units\":\"V\"}",
+    "retain": true,
+    "ts": 101.1
+  },
+  {
+    "topic": "/devices/wb-modbus-0-0/controls/Voltage",
+    "payload": "231.5",
+    "retain": true,
+    "ts": 101.2
+  },
+  {
+    "topic": "/devices/wb-modbus-0-0/meta/error",
+    "payload": "",
+    "retain": true,
+    "ts": 101.3
+  }
+]

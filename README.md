@@ -31,10 +31,13 @@ routes.
   omitted. Root `device.id` remains present in deltas. Root online follows
   local MQTT connectivity; child modules are not reported online while the root
   is offline. The state cursor advances only after MQTT publish admission, so a
-  failed publish is retried with the same changes.
-- Retained WB startup values are cached for inventory/context but are not fresh
-  telemetry until a non-retained broker echo is observed. Error-only updates do
-  not promote retained values to fresh sensor datapoints.
+  failed publish is retried with the same changes. Agent/platform start, every
+  successful inventory refresh, and module-policy changes force a mode `1`
+  current snapshot so the platform cannot retain values omitted by a delta.
+- Retained WB control topics are the broker's current last-known values and are
+  included in full snapshots. They are not presented as a new measurement:
+  active WB error metadata is emitted with the preserved value, and unchanged
+  retained values remain suppressed from later deltas.
 - Active and cleared errors use stable transport codes such as
   `device_failure` and `sensor_disconnected`; localized WB strings are never
   used as error codes.
@@ -42,7 +45,10 @@ routes.
   official Wiren Board MQTT Conventions. Flag `r` means a failed read/device
   error while the control topic keeps the last known good value; the agent maps
   module-level `r` to `online=0` plus `device_failure`, and control-level `r` to
-  `sensor_disconnected`.
+  `sensor_disconnected`. Flag `p` maps to explicit `device_stale` or
+  `sensor_stale`; `w` maps to a stable write-failure error without falsely
+  changing read availability. Both aggregate JSON `/meta` payloads and legacy
+  metadata subtopics are accepted.
 - P2D accepts only top-level PDF `commands` and `config` sections plus
   `modules[]`. `params.device` and global/direct command fallbacks are
   rejected.
@@ -172,7 +178,7 @@ its matching backend, the operator receives one application artifact and runs
 one install command:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.2.6_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.2.7_all.deb
 ```
 
 APT installs the agent and resolves the HomeUI packages from the configured
@@ -286,7 +292,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.6_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.7_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes. It also rejects staged Python packages with missing relative imports.

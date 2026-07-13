@@ -229,7 +229,7 @@ def test_wb_meta_error_r_marks_module_offline_and_recovers_without_new_datapoint
     assert msw["sensors"] == [{"code": "temperature", "number": 24.8}]
 
 
-def test_wb_control_error_r_does_not_promote_retained_value_to_fresh_telemetry():
+def test_wb_control_error_delta_preserves_retained_last_good_value():
     snap = WirenBoardSnapshot()
     snap.update_topic("/devices/wb-msw-v4_137/meta/name", "WB-MSWv4 #137", ts=100)
     snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/type", "temperature", ts=100)
@@ -271,7 +271,7 @@ def test_numeric_and_boolean_error_payloads_keep_existing_mapping():
     assert msw["sensors"] == [{"code": "temperature", "errors": [{"code": "sensor_disconnected", "state": 1}]}]
 
 
-def test_retained_value_is_not_fresh_until_non_retained_echo():
+def test_retained_current_value_is_included_without_fabricating_a_change():
     snap = WirenBoardSnapshot()
     snap.update_topic("/devices/dev/meta/driver", "modbus")
     snap.update_topic("/devices/dev/controls/Temp/meta/type", "temperature")
@@ -279,11 +279,37 @@ def test_retained_value_is_not_fresh_until_non_retained_echo():
     tracker = StateTracker()
 
     full = build_state(config(), snap, message_id=1, mode=1, tracker=tracker, now=101)
-    assert "sensors" not in full["params"]["modules"][0]
+    assert full["params"]["modules"][0]["sensors"] == [{"code": "temp", "number": 20.0}]
 
     snap.update_topic("/devices/dev/controls/Temp", "20.0", ts=102, retain=False)
     delta = build_state(config(), snap, message_id=2, mode=0, tracker=tracker, now=103)
-    assert delta["params"]["modules"][0]["sensors"] == [{"code": "temp", "number": 20.0}]
+    assert delta["params"]["modules"] == []
+
+
+def test_full_snapshot_preserves_last_good_value_and_marks_r_and_p_errors():
+    snap = WirenBoardSnapshot()
+    snap.update_topic("/devices/dev/meta/driver", "modbus")
+    snap.update_topic("/devices/dev/controls/Temp/meta/type", "temperature")
+    snap.update_topic("/devices/dev/controls/Temp", "20.0", ts=100, retain=True)
+    snap.update_topic("/devices/dev/meta/error", "r", ts=101, retain=True)
+    snap.update_topic("/devices/dev/controls/Temp/meta/error", "rp", ts=101, retain=True)
+
+    full = build_state(config(), snap, message_id=1, mode=1, tracker=StateTracker(), now=102)
+    module = full["params"]["modules"][0]
+
+    assert full["params"]["timestamp"] == 102
+    assert module["online"] == 0
+    assert module["errors"] == [{"code": "device_failure", "state": 1}]
+    assert module["sensors"] == [
+        {
+            "code": "temp",
+            "number": 20.0,
+            "errors": [
+                {"code": "sensor_disconnected", "state": 1},
+                {"code": "sensor_stale", "state": 1},
+            ],
+        }
+    ]
 
 
 def test_root_online_is_explicit_and_suppresses_child_online():

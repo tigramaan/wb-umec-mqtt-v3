@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import re
 import time
@@ -10,7 +11,9 @@ from .config import ModulePolicy
 
 
 CONTROL_VALUE_RE = re.compile(r"^/devices/([^/]+)/controls/([^/]+)$")
+CONTROL_META_JSON_RE = re.compile(r"^/devices/([^/]+)/controls/([^/]+)/meta$")
 CONTROL_META_RE = re.compile(r"^/devices/([^/]+)/controls/([^/]+)/meta/([^/]+)$")
+DEVICE_META_JSON_RE = re.compile(r"^/devices/([^/]+)/meta$")
 DEVICE_META_RE = re.compile(r"^/devices/([^/]+)/meta/([^/]+)$")
 SERVICE_DEVICES = frozenset(
     (
@@ -96,16 +99,24 @@ def truthy(value: Any) -> bool:
 def wb_read_error(value: Any) -> bool:
     # Wiren Board MQTT Conventions: /meta/error flags include "r" for read/device error.
     # See https://github.com/wirenboard/conventions#errors.
+    return "r" in wb_error_flags(value)
+
+
+def wb_error_flags(value: Any) -> frozenset[str]:
+    """Normalize WB r/w/p metadata while retaining legacy boolean errors."""
     if isinstance(value, str):
         stripped = value.strip().lower()
-        if stripped in ("", "0", "false", "no", "off"):
-            return False
+        if stripped in ("", "0", "false", "no", "off", "null", "none"):
+            return frozenset()
         flags = stripped.translate(str.maketrans("", "", " ,;|"))
         if flags and set(flags) <= {"r", "w", "p"}:
-            return "r" in flags
-        if stripped == "error":
-            return True
-    return truthy(value)
+            return frozenset(flags)
+        if stripped in ("error", "disconnected", "offline", "unavailable"):
+            return frozenset(("r",))
+        if stripped == "stale":
+            return frozenset(("p",))
+        return frozenset(("r",))
+    return frozenset(("r",)) if truthy(value) else frozenset()
 
 
 @dataclass
@@ -114,9 +125,9 @@ class ControlState:
     control_id: str
     code: str
     value: Any = None
+    has_value: bool = False
     meta: dict[str, Any] = field(default_factory=dict)
     last_seen: float = 0.0
-    fresh: bool = False
 
     @property
     def readonly(self) -> bool:
@@ -153,9 +164,17 @@ class ControlState:
 
     @property
     def active_errors(self) -> tuple[str, ...]:
-        if wb_read_error(self.meta.get("error")) or truthy(self.meta.get("disconnected")):
-            return ("sensor_disconnected",)
-        return ()
+        flags = set(wb_error_flags(self.meta.get("error")))
+        if truthy(self.meta.get("disconnected")):
+            flags.add("r")
+        errors = []
+        if "r" in flags:
+            errors.append("sensor_disconnected")
+        if "p" in flags:
+            errors.append("sensor_stale")
+        if "w" in flags:
+            errors.append("control_write_failure")
+        return tuple(errors)
 
     def label_key(self) -> str:
         return f"wb.{stable_code(self.device_id)}.{self.code}"
@@ -174,7 +193,14 @@ class DeviceState:
 
     @property
     def failed(self) -> bool:
-        return wb_read_error(self.meta.get("error")) or truthy(self.meta.get("disconnected"))
+        return "r" in self.error_flags
+
+    @property
+    def error_flags(self) -> frozenset[str]:
+        flags = set(wb_error_flags(self.meta.get("error")))
+        if truthy(self.meta.get("disconnected")):
+            flags.add("r")
+        return frozenset(flags)
 
     @property
     def online(self) -> int:
@@ -182,9 +208,14 @@ class DeviceState:
 
     @property
     def active_errors(self) -> tuple[str, ...]:
-        if self.failed:
-            return ("device_failure",)
-        return ()
+        errors = []
+        if "r" in self.error_flags:
+            errors.append("device_failure")
+        if "p" in self.error_flags:
+            errors.append("device_stale")
+        if "w" in self.error_flags:
+            errors.append("device_write_failure")
+        return tuple(errors)
 
     def display_name(self) -> str:
         return self.title or self.id
@@ -253,32 +284,25 @@ class WirenBoardSnapshot:
         if match := CONTROL_VALUE_RE.match(topic):
             device_id, control_id = match.groups()
             control = self._ensure_control(device_id, control_id)
-            changed = control.value != value or (not retain and not control.fresh)
+            changed = not control.has_value or control.value != value
             control.value = value
-            if not retain:
-                control.last_seen = ts
-                control.fresh = True
+            control.has_value = True
+            control.last_seen = ts
             return changed
+        if match := CONTROL_META_JSON_RE.match(topic):
+            device_id, control_id = match.groups()
+            metadata = self._metadata_object(payload, topic)
+            return self._update_control_metadata(device_id, control_id, metadata)
         if match := CONTROL_META_RE.match(topic):
             device_id, control_id, meta_key = match.groups()
-            control = self._ensure_control(device_id, control_id)
-            old_code = control.code
-            changed = control.meta.get(meta_key) != value
-            control.meta[meta_key] = value
-            if meta_key == "readonly" or meta_key == "type" or control.code != old_code:
-                self.inventory_dirty = True
-            return changed
+            return self._update_control_metadata(device_id, control_id, {meta_key: value})
+        if match := DEVICE_META_JSON_RE.match(topic):
+            (device_id,) = match.groups()
+            metadata = self._metadata_object(payload, topic)
+            return self._update_device_metadata(device_id, metadata)
         if match := DEVICE_META_RE.match(topic):
             device_id, meta_key = match.groups()
-            device = self._ensure_device(device_id)
-            if meta_key == "name":
-                changed = device.title != str(value)
-                device.title = str(value)
-            else:
-                changed = device.meta.get(meta_key) != value
-                device.meta[meta_key] = value
-            self.inventory_dirty = self.inventory_dirty or changed
-            return changed
+            return self._update_device_metadata(device_id, {meta_key: value})
         return False
 
     def discovered_devices(self) -> list[DeviceState]:
@@ -368,6 +392,59 @@ class WirenBoardSnapshot:
             )
             self.inventory_dirty = True
         return device.controls[control_id]
+
+    def _metadata_object(self, payload: bytes | str, topic: str) -> dict[str, Any]:
+        text = payload.decode("utf-8", errors="replace") if isinstance(payload, bytes) else payload
+        try:
+            value = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise SnapshotError(f"invalid metadata JSON on {topic}") from exc
+        if not isinstance(value, dict):
+            raise SnapshotError(f"metadata on {topic} must be an object")
+        return value
+
+    def _update_control_metadata(
+        self,
+        device_id: str,
+        control_id: str,
+        metadata: dict[str, Any],
+    ) -> bool:
+        control = self._ensure_control(device_id, control_id)
+        changed = False
+        for key, value in metadata.items():
+            if control.meta.get(key) != value:
+                control.meta[key] = value
+                changed = True
+                if key in ("readonly", "type"):
+                    self.inventory_dirty = True
+        return changed
+
+    def _update_device_metadata(self, device_id: str, metadata: dict[str, Any]) -> bool:
+        device = self._ensure_device(device_id)
+        changed = False
+        for key, value in metadata.items():
+            if key in ("name", "title"):
+                title = self._metadata_title(value)
+                if title is not None and device.title != title:
+                    device.title = title
+                    changed = True
+                continue
+            if device.meta.get(key) != value:
+                device.meta[key] = value
+                changed = True
+        self.inventory_dirty = self.inventory_dirty or changed
+        return changed
+
+    @staticmethod
+    def _metadata_title(value: Any) -> str | None:
+        if isinstance(value, str):
+            return value
+        if isinstance(value, dict):
+            for key in ("en", "ru"):
+                if isinstance(value.get(key), str):
+                    return value[key]
+            return next((item for item in value.values() if isinstance(item, str)), None)
+        return None
 
     def _check_control_code_collisions(self, device: DeviceState) -> None:
         seen: dict[str, str] = {}

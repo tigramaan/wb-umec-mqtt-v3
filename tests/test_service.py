@@ -4,11 +4,12 @@ import socket
 import threading
 import time
 import warnings
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 from umec_agent.commands import CommandError, MAX_CODE_LENGTH, MAX_TARGET_ID_LENGTH, MAX_TEXT_LENGTH
-from umec_agent.config import AgentConfig, LocalMqttConfig, PlatformMqttConfig, WebUiConfig
+from umec_agent.config import AgentConfig, LocalMqttConfig, ModulePolicy, PlatformMqttConfig, WebUiConfig
 import umec_agent.service as service_module
 from umec_agent.service import UmecAgentService
 
@@ -184,6 +185,24 @@ def platform_payloads(svc):
 
 def platform_methods(svc):
     return [item["method"] for item in platform_payloads(svc)]
+
+
+def wb_fixture(name):
+    path = Path(__file__).parent / "fixtures" / "wb_mqtt" / name
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def apply_wb_fixture(svc, name):
+    for item in wb_fixture(name):
+        svc._on_local_message(
+            None,
+            None,
+            SimpleNamespace(
+                topic=item["topic"],
+                payload=item["payload"].encode("utf-8"),
+                retain=item["retain"],
+            ),
+        )
 
 
 def test_module_target_isolation_and_ack_after_local_publish_acceptance():
@@ -477,6 +496,103 @@ def test_delayed_platform_connect_sends_initial_inventory_and_state_without_inte
     assert svc.state.last_state_ts > 0
     assert svc.state.inventory_dirty is False
     assert svc.state.state_dirty is False
+
+
+def test_raw_wb_startup_inventory_refresh_emits_full_retained_snapshot():
+    svc = service(inventory_interval_sec=300, state_interval_sec=300)
+    svc._publish_state(mode=1)
+    svc.platform_client.published.clear()
+
+    apply_wb_fixture(svc, "physical_startup.json")
+    before = int(time.time())
+    svc._publish_due_messages()
+    after = int(time.time())
+
+    inventory, state = platform_payloads(svc)
+    assert [inventory["method"], state["method"]] == ["inventory", "state"]
+    assert before <= inventory["params"]["timestamp"] <= after
+    assert before <= state["params"]["timestamp"] <= after
+    assert state["params"]["mode"] == 1
+    assert "ack" not in state["params"]
+    inventory_modules = {module["id"]: module for module in inventory["params"]["modules"]}
+    assert inventory_modules["WB-MSWv4"]["displayName"] == "WB-MSW v.4 137"
+    assert inventory_modules["wb-modbus-0-0"]["displayName"] == "CHINT DDSU666"
+    state_modules = {module["id"]: module for module in state["params"]["modules"]}
+    assert state_modules["WB-MSWv4"]["sensors"] == [{"code": "temperature", "number": 23.7}]
+    assert state_modules["wb-modbus-0-0"]["sensors"] == [{"code": "voltage", "number": 231.5}]
+    assert all(module["online"] == 1 for module in state_modules.values())
+
+
+def test_raw_wb_errors_preserve_values_and_never_report_disconnected_module_online():
+    svc = service(inventory_interval_sec=300, state_interval_sec=300)
+    apply_wb_fixture(svc, "physical_startup.json")
+    svc._publish_due_messages()
+    svc.platform_client.published.clear()
+
+    apply_wb_fixture(svc, "physical_errors.json")
+    svc._publish_due_messages()
+
+    inventory, state = platform_payloads(svc)
+    assert inventory["method"] == "inventory"
+    assert state["method"] == "state"
+    assert state["params"]["mode"] == 1
+    modules = {module["id"]: module for module in state["params"]["modules"]}
+    msw = modules["WB-MSWv4"]
+    assert msw["online"] == 0
+    assert msw["errors"] == [{"code": "device_failure", "state": 1}]
+    assert msw["sensors"][0]["number"] == 23.7
+    assert msw["sensors"][0]["errors"] == [
+        {"code": "sensor_disconnected", "state": 1},
+        {"code": "sensor_stale", "state": 1},
+    ]
+    meter = modules["wb-modbus-0-0"]
+    assert meter["online"] == 1
+    assert meter["errors"] == [{"code": "device_stale", "state": 1}]
+    assert meter["sensors"] == [
+        {"code": "voltage", "number": 231.5, "errors": [{"code": "sensor_stale", "state": 1}]}
+    ]
+
+
+def test_periodic_inventory_refresh_forces_full_state_with_unchanged_values():
+    svc = service(inventory_interval_sec=300, state_interval_sec=300)
+    apply_wb_fixture(svc, "physical_startup.json")
+    svc._publish_due_messages()
+    svc.platform_client.published.clear()
+    svc.state.last_inventory_ts = 0
+
+    svc._publish_due_messages()
+
+    assert platform_methods(svc) == ["inventory", "state"]
+    state = platform_payloads(svc)[1]
+    assert state["params"]["mode"] == 1
+    assert {module["id"] for module in state["params"]["modules"]} == {"WB-MSWv4", "wb-modbus-0-0"}
+    assert all(module.get("sensors") for module in state["params"]["modules"])
+
+
+def test_module_policy_change_forces_full_state_even_when_values_are_unchanged():
+    svc = service(inventory_interval_sec=300, state_interval_sec=300)
+    apply_wb_fixture(svc, "physical_startup.json")
+    svc._publish_due_messages()
+    svc.platform_client.published.clear()
+
+    updated = replace(
+        svc.config,
+        module_policy=ModulePolicy(overrides={"WB-MSWv4": False}),
+    )
+    svc._config_updated(updated)
+    svc._publish_due_messages()
+
+    inventory, state = platform_payloads(svc)
+    assert [module["id"] for module in inventory["params"]["modules"]] == ["wb-modbus-0-0"]
+    assert state["params"]["mode"] == 1
+    assert state["params"]["modules"] == [
+        {
+            "id": "wb-modbus-0-0",
+            "online": 1,
+            "sensors": [{"code": "voltage", "number": 231.5}],
+            "errors": [],
+        }
+    ]
 
 
 def test_no_conn_platform_publish_is_transient_and_does_not_advance_cursors():
