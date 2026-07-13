@@ -150,7 +150,7 @@ class UmecHomeUiSocketServer:
                     self._send_error(HTTPStatus.BAD_REQUEST, "invalid_utf8", "Request body must be UTF-8")
                 except TimeoutError:
                     self._send_error(HTTPStatus.REQUEST_TIMEOUT, "request_timeout", "Request timed out")
-                except (ValueError, TypeError) as exc:
+                except (ValueError, TypeError, OverflowError) as exc:
                     self._send_error(HTTPStatus.BAD_REQUEST, "invalid_request", _safe_message(str(exc)))
                 except Exception:
                     self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, "internal_error", "Internal server error")
@@ -175,7 +175,10 @@ class UmecHomeUiSocketServer:
                 length_header = self.headers.get("Content-Length")
                 if length_header is None:
                     raise ValueError("Content-Length is required")
-                length = int(length_header)
+                try:
+                    length = int(length_header, 10)
+                except (TypeError, ValueError, OverflowError):
+                    raise ValueError("Content-Length must be an integer") from None
                 if length < 0 or length > MAX_BODY_BYTES:
                     raise ValueError("request body exceeds limit")
                 body = self.rfile.read(length)

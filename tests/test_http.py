@@ -130,3 +130,36 @@ def test_admin_only_config_and_module_updates(tmp_path):
         assert public_payload["module_policy"]["overrides"]["system"] is True
     finally:
         server.stop()
+
+
+def test_config_update_rejects_invalid_content_length_without_secret_leak(tmp_path):
+    server = start_server(tmp_path)
+    try:
+        headers = [
+            "PUT /config HTTP/1.1",
+            "Host: extension.local",
+            "X-Homeui-User-Role: admin",
+            f"X-Homeui-Extension-Id: {EXTENSION_ID}",
+            "Content-Type: application/json",
+            "Content-Length: not-a-number",
+        ]
+        raw = ("\r\n".join(headers) + "\r\n\r\n{}").encode("ascii")
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(3)
+        sock.connect(str(server.socket_path))
+        sock.sendall(raw)
+        data = b""
+        while True:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+        sock.close()
+        header_blob, body_blob = data.split(b"\r\n\r\n", 1)
+        assert int(header_blob.split(b" ", 2)[1]) == 400
+        payload = json.loads(body_blob.decode("utf-8"))
+        assert payload["error"]["code"] == "invalid_request"
+        assert "secret" not in json.dumps(payload).lower()
+        assert "password" not in json.dumps(payload).lower()
+    finally:
+        server.stop()

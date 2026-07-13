@@ -161,7 +161,7 @@ package and unit before installing this one:
 ```bash
 systemctl stop umec-agent 2>/dev/null || true
 apt-get purge umec-agent
-dpkg -i wb-umec-mqtt-v3-agent_0.1.1_all.deb
+dpkg -i wb-umec-mqtt-v3-agent_0.2.0_all.deb
 ```
 
 Configure v3 either through HomeUI at `integrations/umec-mqtt-v3` or with the
@@ -238,7 +238,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.1.1_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.0_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes.
