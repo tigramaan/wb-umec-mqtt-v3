@@ -158,7 +158,7 @@ package and unit before installing this one:
 ```bash
 systemctl stop umec-agent 2>/dev/null || true
 apt-get purge umec-agent
-dpkg -i wb-umec-mqtt-v3-agent_0.1.0_all.deb
+dpkg -i wb-umec-mqtt-v3-agent_0.1.1_all.deb
 ```
 
 Configure v3 either through the WebUI on port `8088` or with the setup command:
@@ -175,7 +175,36 @@ systemctl enable --now wb-umec-mqtt-v3-agent
 ```
 
 The setup command writes the MQTT password only to the secret generation and
-does not print generated WebUI tokens.
+does not print generated WebUI tokens. Package upgrades remove stale Python
+bytecode only from `/usr/lib/python3/dist-packages/umec_agent/__pycache__`;
+manual cache cleanup is not required on a clean controller.
+
+Clean-device verification:
+
+```bash
+systemctl is-active wb-umec-mqtt-v3-agent
+curl -fsS http://127.0.0.1:8088/healthz
+journalctl -u wb-umec-mqtt-v3-agent --since "10 min ago" --no-pager
+```
+
+Expected runtime state is local WirenBoard MQTT connected, platform MQTT
+connected over TLS, inventory/state published to `<tenant>/<deviceId>/d2p`, and
+platform ACK responses on `<tenant>/<deviceId>/p2d` classified as responses,
+not new requests. On the OpenRemote side, verify the provisioned PLC root has
+one direct `ThingAsset` child per inventory module and no module-prefixed flat
+attributes remain on the root.
+
+Rollback:
+
+```bash
+systemctl stop wb-umec-mqtt-v3-agent
+apt-get install ./wb-umec-mqtt-v3-agent_<previous-version>_all.deb
+systemctl start wb-umec-mqtt-v3-agent
+```
+
+Do not roll back by restoring legacy/v1 services. For diagnostics, inspect only
+service status, sanitized journals, MQTT connection state, message
+direction/method counters, and OpenRemote REST asset IDs/types/parents.
 
 ## Build And Test
 
@@ -202,7 +231,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.1.0_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.1.1_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes.

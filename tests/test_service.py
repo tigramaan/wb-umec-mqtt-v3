@@ -445,14 +445,17 @@ def test_pending_d2p_response_correlation_and_bounded_store():
     svc._publish_d2p({"jsonrpc": "2.0", "id": 2, "method": "state", "params": {}}, kind="state")
     svc._publish_d2p({"jsonrpc": "2.0", "id": 3, "method": "state", "params": {}}, kind="state")
     assert list(svc.state.pending_requests) == [2, 3]
+    published_count = len(svc.platform_client.published)
 
     svc._on_platform_message(None, None, SimpleNamespace(payload=b'{"jsonrpc":"2.0","id":2,"result":{"accepted":1}}'))
     assert svc.state.last_platform_response == "matched:2"
     assert list(svc.state.pending_requests) == [3]
+    assert len(svc.platform_client.published) == published_count
 
     svc._on_platform_message(None, None, SimpleNamespace(payload=b'{"jsonrpc":"2.0","id":99,"result":{"accepted":1}}'))
     assert svc.state.last_platform_response == "unmatched:99"
     assert "unmatched platform response" in svc.state.last_error
+    assert len(svc.platform_client.published) == published_count
 
 
 def test_delayed_platform_connect_sends_initial_inventory_and_state_without_interval_wait():

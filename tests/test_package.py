@@ -34,6 +34,11 @@ def _control_text(blob):
         return tar.extractfile("control").read().decode("utf-8")
 
 
+def _control_member_text(blob, name):
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(blob))) as tar:
+        return tar.extractfile(name).read().decode("utf-8")
+
+
 def _extract_data_tree(deb: Path, dest: Path) -> None:
     members = _ar_members(deb)
     with tarfile.open(fileobj=io.BytesIO(gzip.decompress(members["data.tar.gz"]))) as tar:
@@ -96,9 +101,9 @@ def _tracked_product_files():
 def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     out = tmp_path / "dist"
     subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
-    first = (out / "wb-umec-mqtt-v3-agent_0.1.0_all.deb").read_bytes()
+    first = (out / "wb-umec-mqtt-v3-agent_0.1.1_all.deb").read_bytes()
     subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
-    deb = out / "wb-umec-mqtt-v3-agent_0.1.0_all.deb"
+    deb = out / "wb-umec-mqtt-v3-agent_0.1.1_all.deb"
     assert deb.read_bytes() == first
 
     members = _ar_members(deb)
@@ -118,16 +123,20 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "usr/share/wb-umec-mqtt-v3-agent/web/assets/app.css" in data_members
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in data_members)
     control_text = _control_text(members["control.tar.gz"])
-    assert "Version: 0.1.0" in control_text
+    assert "Version: 0.1.1" in control_text
     assert "python3-paho-mqtt (>= 1.5.1-1)" in control_text
     assert "python3-paho-mqtt (>= 1.6)" not in control_text
     assert "python3-paho-mqtt (>= 2.0)" not in control_text
+    postinst_text = _control_member_text(members["control.tar.gz"], "postinst")
+    assert "rm -rf /usr/lib/python3/dist-packages/umec_agent/__pycache__" in postinst_text
+    assert "find /usr/lib/python3/dist-packages" not in postinst_text
+    assert "rm -rf /usr/lib/python3/dist-packages/__pycache__" not in postinst_text
 
 
 def test_debian_package_service_module_imports_from_installed_tree(tmp_path):
     out = tmp_path / "dist"
     subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
-    deb = out / "wb-umec-mqtt-v3-agent_0.1.0_all.deb"
+    deb = out / "wb-umec-mqtt-v3-agent_0.1.1_all.deb"
 
     root = tmp_path / "installed"
     _extract_data_tree(deb, root)
@@ -156,7 +165,7 @@ def test_debian_package_service_module_imports_from_installed_tree(tmp_path):
 def test_debian_package_excludes_removed_control_surface(tmp_path):
     out = tmp_path / "dist"
     subprocess.run(["python3", "tools/build_deb.py", "--output-dir", str(out)], check=True)
-    deb = out / "wb-umec-mqtt-v3-agent_0.1.0_all.deb"
+    deb = out / "wb-umec-mqtt-v3-agent_0.1.1_all.deb"
 
     members = _ar_members(deb)
     data_members = _tar_names(members["data.tar.gz"])
