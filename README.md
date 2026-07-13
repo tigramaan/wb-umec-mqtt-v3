@@ -32,10 +32,16 @@ routes.
   is offline. The state cursor advances only after MQTT publish admission, so a
   failed publish is retried with the same changes.
 - Retained WB startup values are cached for inventory/context but are not fresh
-  telemetry until a non-retained broker echo is observed.
+  telemetry until a non-retained broker echo is observed. Error-only updates do
+  not promote retained values to fresh sensor datapoints.
 - Active and cleared errors use stable transport codes such as
   `device_failure` and `sensor_disconnected`; localized WB strings are never
   used as error codes.
+- WB `/devices/+/meta/error` and `/devices/+/controls/+/meta/error` follow the
+  official Wiren Board MQTT Conventions. Flag `r` means a failed read/device
+  error while the control topic keeps the last known good value; the agent maps
+  module-level `r` to `online=0` plus `device_failure`, and control-level `r` to
+  `sensor_disconnected`.
 - P2D accepts only top-level PDF `commands` and `config` sections plus
   `modules[]`. `params.device` and global/direct command fallbacks are
   rejected.
@@ -166,7 +172,7 @@ package and unit before installing this one:
 ```bash
 systemctl stop umec-agent 2>/dev/null || true
 apt-get purge umec-agent
-dpkg -i wb-umec-mqtt-v3-agent_0.2.1_all.deb
+dpkg -i wb-umec-mqtt-v3-agent_0.2.2_all.deb
 ```
 
 Configure v3 either through HomeUI at `integrations/umec-mqtt-v3` or with the
@@ -249,7 +255,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.1_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.2_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes.

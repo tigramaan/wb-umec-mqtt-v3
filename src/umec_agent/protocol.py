@@ -232,7 +232,7 @@ def _module_state(
         control_errors = _control_errors(module_id, control, mode=mode, tracker=tracker)
         should_send_sensor = control.is_sensor and _should_send_value(module_id, "sensor", control, mode, tracker)
         if control.is_sensor and (should_send_sensor or control_errors):
-            sensor_entry = _sensor_entry(control)
+            sensor_entry = _sensor_entry(control) if should_send_sensor else {"code": control.code}
             if control_errors:
                 sensor_entry["errors"] = control_errors
             sensors.append(sensor_entry)

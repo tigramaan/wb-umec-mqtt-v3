@@ -1,5 +1,5 @@
 from umec_agent.config import ModulePolicy
-from umec_agent.local_wb import WirenBoardSnapshot, coerce_payload, stable_code
+from umec_agent.local_wb import WirenBoardSnapshot, coerce_payload, stable_code, wb_read_error
 
 
 MISCLASSIFIED_SERVICE_IDS = (
@@ -38,6 +38,18 @@ def test_payload_coercion():
     assert coerce_payload(b"1") == 1
     assert coerce_payload(b"true") is True
     assert coerce_payload("online") == "online"
+
+
+def test_wb_meta_error_r_is_read_or_device_error_flag():
+    # Primary source: Wiren Board MQTT Conventions, "Errors" section:
+    # https://github.com/wirenboard/conventions#errors
+    assert wb_read_error("r") is True
+    assert wb_read_error("rw") is True
+    assert wb_read_error("0") is False
+    assert wb_read_error("") is False
+    assert wb_read_error(1) is True
+    assert wb_read_error(True) is True
+    assert wb_read_error(False) is False
 
 
 def test_snapshot_collects_physical_device_controls():

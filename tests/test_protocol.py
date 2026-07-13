@@ -102,9 +102,7 @@ def test_snapshot_delta_unchanged_omission_error_clear_and_module_recovery():
     snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/error", "1", ts=213)
     active = build_state(config(), snap, message_id=14, mode=0, tracker=tracker, now=214)
     msw = next(module for module in active["params"]["modules"] if module["id"] == "wb-msw-v4_137")
-    assert msw["sensors"] == [
-        {"code": "temperature", "number": 25.0, "errors": [{"code": "sensor_disconnected", "state": 1}]}
-    ]
+    assert msw["sensors"] == [{"code": "temperature", "errors": [{"code": "sensor_disconnected", "state": 1}]}]
     assert "errors" not in msw
 
     snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/error", "0", ts=215)
@@ -125,6 +123,69 @@ def test_snapshot_delta_unchanged_omission_error_clear_and_module_recovery():
     msw = next(module for module in recovery["params"]["modules"] if module["id"] == "wb-msw-v4_137")
     assert msw["online"] == 1
     assert {"code": "device_failure", "state": 0} in msw["errors"]
+
+
+def test_wb_meta_error_r_marks_module_offline_and_recovers_without_new_datapoint():
+    snap = snapshot()
+    tracker = StateTracker()
+    build_state(config(), snap, message_id=1, mode=1, tracker=tracker, now=200)
+
+    snap.update_topic("/devices/wb-msw-v4_137/meta/error", "r", ts=201)
+    offline = build_state(config(), snap, message_id=2, mode=0, tracker=tracker, now=202)
+    msw = next(module for module in offline["params"]["modules"] if module["id"] == "wb-msw-v4_137")
+    assert msw["online"] == 0
+    assert msw["errors"] == [{"code": "device_failure", "state": 1}]
+    assert "sensors" not in msw
+
+    snap.update_topic("/devices/wb-msw-v4_137/meta/error", "", ts=203)
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "24.8", ts=204)
+    recovery = build_state(config(), snap, message_id=3, mode=0, tracker=tracker, now=205)
+    msw = next(module for module in recovery["params"]["modules"] if module["id"] == "wb-msw-v4_137")
+    assert msw["online"] == 1
+    assert msw["errors"] == [{"code": "device_failure", "state": 0}]
+    assert msw["sensors"] == [{"code": "temperature", "number": 24.8}]
+
+
+def test_wb_control_error_r_does_not_promote_retained_value_to_fresh_telemetry():
+    snap = WirenBoardSnapshot()
+    snap.update_topic("/devices/wb-msw-v4_137/meta/name", "WB-MSWv4 #137", ts=100)
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/type", "temperature", ts=100)
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/readonly", "true", ts=100)
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "23.5", ts=100, retain=True)
+    tracker = StateTracker()
+    build_state(config(), snap, message_id=1, mode=1, tracker=tracker, now=101)
+
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/error", "r", ts=102)
+    error = build_state(config(), snap, message_id=2, mode=0, tracker=tracker, now=103)
+    msw = next(module for module in error["params"]["modules"] if module["id"] == "wb-msw-v4_137")
+    assert msw["sensors"] == [{"code": "temperature", "errors": [{"code": "sensor_disconnected", "state": 1}]}]
+
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/error", "", ts=104)
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "23.7", ts=105)
+    recovery = build_state(config(), snap, message_id=3, mode=0, tracker=tracker, now=106)
+    msw = next(module for module in recovery["params"]["modules"] if module["id"] == "wb-msw-v4_137")
+    assert msw["sensors"] == [
+        {"code": "temperature", "number": 23.7, "errors": [{"code": "sensor_disconnected", "state": 0}]}
+    ]
+
+
+def test_numeric_and_boolean_error_payloads_keep_existing_mapping():
+    snap = snapshot()
+    tracker = StateTracker()
+    build_state(config(), snap, message_id=1, mode=1, tracker=tracker, now=200)
+
+    snap.update_topic("/devices/wb-msw-v4_137/meta/error", "1", ts=201)
+    numeric_error = build_state(config(), snap, message_id=2, mode=0, tracker=tracker, now=202)
+    msw = next(module for module in numeric_error["params"]["modules"] if module["id"] == "wb-msw-v4_137")
+    assert msw["online"] == 0
+    assert msw["errors"] == [{"code": "device_failure", "state": 1}]
+
+    snap.update_topic("/devices/wb-msw-v4_137/meta/error", "0", ts=203)
+    build_state(config(), snap, message_id=3, mode=0, tracker=tracker, now=204)
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/error", "true", ts=205)
+    boolean_error = build_state(config(), snap, message_id=4, mode=0, tracker=tracker, now=206)
+    msw = next(module for module in boolean_error["params"]["modules"] if module["id"] == "wb-msw-v4_137")
+    assert msw["sensors"] == [{"code": "temperature", "errors": [{"code": "sensor_disconnected", "state": 1}]}]
 
 
 def test_retained_value_is_not_fresh_until_non_retained_echo():

@@ -93,6 +93,21 @@ def truthy(value: Any) -> bool:
     return bool(value)
 
 
+def wb_read_error(value: Any) -> bool:
+    # Wiren Board MQTT Conventions: /meta/error flags include "r" for read/device error.
+    # See https://github.com/wirenboard/conventions#errors.
+    if isinstance(value, str):
+        stripped = value.strip().lower()
+        if stripped in ("", "0", "false", "no", "off"):
+            return False
+        flags = stripped.translate(str.maketrans("", "", " ,;|"))
+        if flags and set(flags) <= {"r", "w", "p"}:
+            return "r" in flags
+        if stripped == "error":
+            return True
+    return truthy(value)
+
+
 @dataclass
 class ControlState:
     device_id: str
@@ -138,7 +153,7 @@ class ControlState:
 
     @property
     def active_errors(self) -> tuple[str, ...]:
-        if truthy(self.meta.get("error")) or truthy(self.meta.get("disconnected")):
+        if wb_read_error(self.meta.get("error")) or truthy(self.meta.get("disconnected")):
             return ("sensor_disconnected",)
         return ()
 
@@ -159,7 +174,7 @@ class DeviceState:
 
     @property
     def failed(self) -> bool:
-        return truthy(self.meta.get("error")) or truthy(self.meta.get("disconnected"))
+        return wb_read_error(self.meta.get("error")) or truthy(self.meta.get("disconnected"))
 
     @property
     def online(self) -> int:
