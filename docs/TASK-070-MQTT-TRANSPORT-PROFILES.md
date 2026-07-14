@@ -5,6 +5,8 @@
 An existing platform section with no new fields remains MQTT 3.1.1 over TLS
 TCP on port 8883. Local WirenBoard MQTT behavior is unchanged. This feature adds
 no broker, MQTT-SN, QUIC, retry fallback, agent loop, or production deployment.
+The runtime compatibility floor is the stock WirenBoard 8
+`python3-paho-mqtt` 1.5.1 package (Debian dependency `>= 1.5.1-1`).
 
 ## Endpoint matrix
 
@@ -39,6 +41,15 @@ key contents, key passwords, credentials, and certificate/key paths are absent
 from HomeUI and status responses. Runtime error redaction includes the key
 password. HomeUI cannot write any credential or mTLS material.
 
+For ordinary TLS and unencrypted mTLS, the agent calls Paho `tls_set` without
+the `keyfile_password` keyword, which is absent in Paho 1.5.1. For encrypted
+mTLS it loads the certificate chain and password into a compatible Python
+`SSLContext` and passes that context through Paho `tls_set_context`. If a future
+or nonstandard Paho client lacks that context API, construction fails before
+any MQTT connect or loop starts with the precise error
+`platform.client_key_password requires Paho tls_set_context support`. There is
+no unencrypted-key, transport, protocol, or certificate-validation downgrade.
+
 ## Migration and reload
 
 Loading a pre-TASK-070 config supplies `tcp`, `/mqtt`, and `3.1.1`; serialized
@@ -46,6 +57,11 @@ config writes make those defaults explicit. A connection-affecting platform
 change constructs and configures a new platform client, marks platform state
 disconnected, stops/disconnects the old client, and starts the new client when
 the service is running. The local WB client is neither rebuilt nor reconfigured.
+
+Version 0.3.1 is the compatibility migration for 0.3.0. It changes no stored
+configuration. Configuration/client-construction failures exit with status 78;
+the packaged systemd unit treats that status as non-restartable, leaving a
+clear single journal error for operator correction and a normal manual start.
 
 ## Verification
 
@@ -56,3 +72,6 @@ release gate is the full pytest suite, Python 3.9 syntax/package smoke tests,
 JavaScript syntax check, reproducible Debian build, package metadata/content
 inspection, and SHA-256 recording. No install, service restart, or controller
 operation is part of verification.
+The TLS gate includes an explicit Paho-1.5.1 double whose `tls_set` signature
+rejects `keyfile_password`, covering default TLS startup, unencrypted and
+encrypted mTLS, WebSockets, MQTT 5, and the missing-context preflight error.

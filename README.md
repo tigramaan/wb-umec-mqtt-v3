@@ -292,7 +292,7 @@ its matching backend, the operator receives one application artifact and runs
 one install command:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.3.0_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.3.1_all.deb
 ```
 
 APT installs the agent and resolves the HomeUI packages from the configured
@@ -366,6 +366,16 @@ non-working `GET /controls?deviceId=...` form to body-bearing
 remains one `wb-umec-mqtt-v3-agent` Debian package, uses the existing trusted
 HomeUI Unix-socket proxy, and adds no public TCP agent endpoint.
 
+Version `0.3.1` fixes the `0.3.0` TLS compatibility regression on the stock
+WirenBoard 8 Paho 1.5.1 package. Default TLS and unencrypted mTLS never pass the
+unsupported `keyfile_password` keyword to `tls_set`. Encrypted mTLS uses
+`SSLContext.load_cert_chain(..., password=...)` with Paho `tls_set_context`;
+Paho 1.5.1 supports this path. If that API is absent, configuration is rejected
+before MQTT connect/loop startup without downgrading TLS. Startup configuration
+errors exit with status 78, which the packaged systemd unit does not restart,
+so operators get one clear journal error and can correct the configuration and
+start the service normally. No configuration-file migration is required.
+
 Clean-device verification:
 
 ```bash
@@ -400,7 +410,8 @@ direction/method counters, and OpenRemote REST asset IDs/types/parents.
 ## Build And Test
 
 The Debian package depends on `python3-paho-mqtt (>= 1.5.1-1)`, matching the
-stock Paho package on WirenBoard Debian 11. The runtime keeps explicit callback
+stock Paho 1.5.1 package on WirenBoard Debian 11. This is the supported runtime
+floor. The runtime keeps explicit callback
 compatibility for both the Paho 1.x callback shape and Paho 2.x
 `CallbackAPIVersion.VERSION2`.
 
@@ -422,7 +433,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.3.0_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.3.1_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes. It also rejects staged Python packages with missing relative imports.

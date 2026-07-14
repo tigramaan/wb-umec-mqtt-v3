@@ -137,6 +137,24 @@ class FakePahoV1:
     MQTTv5 = 5
 
 
+class Paho151Client(FakePahoClient):
+    """Compatibility double matching Paho 1.5.1's TLS call surface."""
+
+    def tls_set(self, ca_certs=None, certfile=None, keyfile=None, cert_reqs=None,
+                tls_version=None, ciphers=None):
+        self.tls = {
+            "ca_certs": ca_certs, "certfile": certfile, "keyfile": keyfile,
+            "cert_reqs": cert_reqs, "tls_version": tls_version, "ciphers": ciphers,
+        }
+
+    def tls_set_context(self, context):
+        self.tls_context = context
+
+
+class Paho151(FakePahoV1):
+    Client = Paho151Client
+
+
 class FakeCallbackAPIVersion:
     VERSION2 = object()
 
@@ -198,6 +216,123 @@ def test_service_constructs_and_handles_callbacks_with_paho_v1_shape(monkeypatch
     assert "platform MQTT disconnected rc=1" in svc.state.last_error
 
 
+def test_paho_151_default_tls_starts_without_password_keyword(monkeypatch):
+    Paho151Client.created = []
+    monkeypatch.setattr(service_module, "mqtt", Paho151)
+    cfg = replace(config(), platform=replace(config().platform, tls=True))
+
+    svc = UmecAgentService(cfg)
+    svc._connect_clients()
+
+    platform = Paho151Client.created[1]
+    assert platform.tls["certfile"] is None
+    assert platform.tls["keyfile"] is None
+    assert platform.connect_args == (("iot.umec.space", 8883), {"keepalive": 60})
+
+
+def test_paho_151_unencrypted_mtls_and_wss_options(monkeypatch, tmp_path):
+    cert = tmp_path / "client.crt"
+    key = tmp_path / "client.key"
+    cert.write_text("cert", encoding="utf-8")
+    key.write_text("key", encoding="utf-8")
+    Paho151Client.created = []
+    monkeypatch.setattr(service_module, "mqtt", Paho151)
+    monkeypatch.setattr(service_module, "validate_mtls_file", lambda _path, _field: None)
+    cfg = replace(config(), platform=replace(
+        config().platform, tls=True, transport="websocket", websocket_path="/tenant/mqtt",
+        protocol_version="5.0", client_cert_file=str(cert), client_key_file=str(key),
+    ))
+
+    UmecAgentService(cfg)
+
+    platform = Paho151Client.created[1]
+    assert platform.kwargs["transport"] == "websockets"
+    assert platform.kwargs["protocol"] == 5
+    assert platform.tls["certfile"] == str(cert)
+    assert platform.tls["keyfile"] == str(key)
+    assert platform.ws_options == {"path": "/tenant/mqtt"}
+
+
+def test_paho_151_encrypted_mtls_uses_ssl_context(monkeypatch, tmp_path):
+    class FakeContext:
+        check_hostname = True
+        verify_mode = service_module.ssl.CERT_REQUIRED
+
+        def load_cert_chain(self, **kwargs):
+            self.cert_chain = kwargs
+
+    cert = tmp_path / "client.crt"
+    key = tmp_path / "client.key"
+    cert.write_text("cert", encoding="utf-8")
+    key.write_text("key", encoding="utf-8")
+    context = FakeContext()
+    Paho151Client.created = []
+    monkeypatch.setattr(service_module, "mqtt", Paho151)
+    monkeypatch.setattr(service_module, "validate_mtls_file", lambda _path, _field: None)
+    monkeypatch.setattr(service_module.ssl, "create_default_context", lambda **kwargs: context)
+    cfg = replace(config(), platform=replace(
+        config().platform, tls=True, client_cert_file=str(cert), client_key_file=str(key),
+        client_key_password="key-password",
+    ))
+
+    UmecAgentService(cfg)
+
+    platform = Paho151Client.created[1]
+    assert platform.tls_context is context
+    assert context.cert_chain == {
+        "certfile": str(cert), "keyfile": str(key), "password": "key-password",
+    }
+    assert not hasattr(platform, "tls")
+
+
+def test_encrypted_mtls_without_tls_set_context_fails_before_connect(monkeypatch, tmp_path):
+    class NoContextClient(Paho151Client):
+        tls_set_context = None
+
+    class NoContextPaho(Paho151):
+        Client = NoContextClient
+
+    cert = tmp_path / "client.crt"
+    key = tmp_path / "client.key"
+    cert.write_text("cert", encoding="utf-8")
+    key.write_text("key", encoding="utf-8")
+    NoContextClient.created = []
+    monkeypatch.setattr(service_module, "mqtt", NoContextPaho)
+    monkeypatch.setattr(service_module, "validate_mtls_file", lambda _path, _field: None)
+    cfg = replace(config(), platform=replace(
+        config().platform, tls=True, client_cert_file=str(cert), client_key_file=str(key),
+        client_key_password="key-password",
+    ))
+
+    try:
+        UmecAgentService(cfg)
+    except ValueError as exc:
+        assert str(exc) == "platform.client_key_password requires Paho tls_set_context support"
+    else:
+        raise AssertionError("encrypted mTLS must fail closed without tls_set_context")
+
+    assert not any(hasattr(client, "connect_args") for client in NoContextClient.created)
+
+
+def test_main_logs_client_construction_error_once_and_returns_config_status(monkeypatch, caplog):
+    monkeypatch.setattr(service_module, "load_config", lambda *_args: config())
+    monkeypatch.setattr(
+        service_module, "UmecAgentService",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("invalid TLS profile")),
+    )
+    monkeypatch.setattr(service_module.argparse.ArgumentParser, "parse_args", lambda _self: SimpleNamespace(
+        config=None, secret=None, log_level="INFO",
+    ))
+
+    with caplog.at_level("ERROR"):
+        status = service_module.main()
+
+    assert status == service_module.CONFIG_ERROR_EXIT_STATUS
+    assert [record.getMessage() for record in caplog.records] == [
+        "configuration/client startup failed: invalid TLS profile"
+    ]
+
+
 def test_service_handles_callbacks_with_paho_v2_shape(monkeypatch):
     FakePahoClient.created = []
     monkeypatch.setattr(service_module, "mqtt", FakePahoV2)
@@ -216,7 +351,11 @@ def test_service_handles_callbacks_with_paho_v2_shape(monkeypatch):
     assert svc.state.platform_connected is False
 
 
-def test_platform_websocket_v5_and_mtls_are_passed_to_paho(monkeypatch, tmp_path):
+def test_encrypted_mtls_is_passed_to_paho_v2_via_ssl_context(monkeypatch, tmp_path):
+    class FakeContext:
+        def load_cert_chain(self, **kwargs):
+            self.cert_chain = kwargs
+
     cert = tmp_path / "client.crt"
     key = tmp_path / "client.key"
     cert.write_text("cert", encoding="utf-8")
@@ -226,6 +365,9 @@ def test_platform_websocket_v5_and_mtls_are_passed_to_paho(monkeypatch, tmp_path
     FakePahoClient.created = []
     monkeypatch.setattr(service_module, "mqtt", FakePahoV2)
     monkeypatch.setattr(service_module, "validate_mtls_file", lambda _path, _field: None)
+    context = FakeContext()
+    monkeypatch.setattr(service_module.ssl, "create_default_context", lambda **kwargs: context)
+    monkeypatch.setattr(FakePahoClient, "tls_set_context", lambda self, value: setattr(self, "tls_context", value), raising=False)
     cfg = replace(config(), platform=replace(
         config().platform, tls=True, transport="websocket", websocket_path="/tenant/mqtt",
         protocol_version="5.0", client_cert_file=str(cert), client_key_file=str(key),
@@ -238,9 +380,8 @@ def test_platform_websocket_v5_and_mtls_are_passed_to_paho(monkeypatch, tmp_path
     assert platform.kwargs["transport"] == "websockets"
     assert platform.kwargs["protocol"] == 5
     assert platform.ws_options == {"path": "/tenant/mqtt"}
-    assert platform.tls["certfile"] == str(cert)
-    assert platform.tls["keyfile"] == str(key)
-    assert platform.tls["keyfile_password"] == "key-password"
+    assert platform.tls_context is context
+    assert context.cert_chain["password"] == "key-password"
     assert not hasattr(platform, "auth")
 
 

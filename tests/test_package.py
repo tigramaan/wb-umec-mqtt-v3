@@ -251,6 +251,11 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "localHost" not in entry_text
     assert "localPort" not in entry_text
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in data_members)
+    service_text = _control_member_text(
+        members["data.tar.gz"],
+        "etc/systemd/system/wb-umec-mqtt-v3-agent.service",
+    )
+    assert "RestartPreventExitStatus=78" in service_text
     control_text = _control_text(members["control.tar.gz"])
     assert f"Version: {_project_version()}" in control_text
     assert "python3-paho-mqtt (>= 1.5.1-1)" in control_text

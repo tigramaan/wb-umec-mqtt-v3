@@ -8,6 +8,7 @@ Type=simple
 ExecStart=/usr/bin/wb-umec-mqtt-v3-agent
 Restart=always
 RestartSec=5
+RestartPreventExitStatus=78
 User=root
 Group=root
 RuntimeDirectory=wb-umec-mqtt-v3-agent

@@ -36,6 +36,7 @@ LOGGER = logging.getLogger("wb-umec-mqtt-v3-agent")
 LOCAL_TOPICS = ("/devices/+/controls/#", "/devices/+/meta/#")
 INITIAL_SNAPSHOT_SETTLE_SEC = 1.0
 STATE_DIAGNOSTICS_ENV = "WB_UMEC_STATE_DIAGNOSTICS"
+CONFIG_ERROR_EXIT_STATUS = 78
 
 
 @dataclass
@@ -138,29 +139,49 @@ class UmecAgentService:
             )
         self._configure_platform_client(self.platform_client)
 
-    def _configure_platform_client(self, client: mqtt.Client) -> None:
+    def _configure_platform_client(self, client: mqtt.Client, config: AgentConfig | None = None) -> None:
+        config = config or self.config
+        platform = config.platform
         client.on_connect = self._on_platform_connect
         client.on_disconnect = self._on_platform_disconnect
         client.on_message = self._on_platform_message
-        if self.config.platform.username:
+        if platform.username:
             client.username_pw_set(
-                self.config.platform.username,
-                self.config.platform.password,
+                platform.username,
+                platform.password,
             )
-        if self.config.platform.tls:
-            if self.config.platform.client_cert_file:
-                validate_mtls_file(self.config.platform.client_cert_file, "platform.client_cert_file")
-                validate_mtls_file(self.config.platform.client_key_file or "", "platform.client_key_file")
-            client.tls_set(
-                ca_certs=self.config.platform.ca_file,
-                certfile=self.config.platform.client_cert_file,
-                keyfile=self.config.platform.client_key_file,
-                keyfile_password=self.config.platform.client_key_password,
-                cert_reqs=ssl.CERT_NONE if self.config.platform.insecure_tls else ssl.CERT_REQUIRED,
-            )
-            client.tls_insecure_set(self.config.platform.insecure_tls)
-        if self.config.platform.transport == "websocket":
-            client.ws_set_options(path=self.config.platform.websocket_path)
+        if platform.tls:
+            if platform.client_cert_file:
+                validate_mtls_file(platform.client_cert_file, "platform.client_cert_file")
+                validate_mtls_file(platform.client_key_file or "", "platform.client_key_file")
+            if platform.client_key_password:
+                tls_set_context = getattr(client, "tls_set_context", None)
+                if tls_set_context is None:
+                    raise ValueError(
+                        "platform.client_key_password requires Paho tls_set_context support"
+                    )
+                context = ssl.create_default_context(cafile=platform.ca_file)
+                if platform.insecure_tls:
+                    context.check_hostname = False
+                    context.verify_mode = ssl.CERT_NONE
+                context.load_cert_chain(
+                    certfile=platform.client_cert_file or "",
+                    keyfile=platform.client_key_file,
+                    password=platform.client_key_password,
+                )
+                tls_set_context(context)
+            else:
+                # Paho 1.5.1 has no keyfile_password parameter. Omitting it is
+                # required even when its value would otherwise be None.
+                client.tls_set(
+                    ca_certs=platform.ca_file,
+                    certfile=platform.client_cert_file,
+                    keyfile=platform.client_key_file,
+                    cert_reqs=ssl.CERT_NONE if platform.insecure_tls else ssl.CERT_REQUIRED,
+                )
+            client.tls_insecure_set(platform.insecure_tls)
+        if platform.transport == "websocket":
+            client.ws_set_options(path=platform.websocket_path)
 
     def _connect_clients(self) -> None:
         with self.lock:
@@ -627,8 +648,15 @@ class UmecAgentService:
     def _config_updated(self, config: AgentConfig) -> None:
         old_platform_client: mqtt.Client | None = None
         new_platform_client: mqtt.Client | None = None
+        connection_changed = config.platform != self.config.platform
+        if connection_changed:
+            try:
+                new_platform_client = self._create_platform_client(config)
+                self._configure_platform_client(new_platform_client, config)
+            except (OSError, TypeError, ValueError, ssl.SSLError) as exc:
+                self._record_error(f"platform MQTT configuration rejected: {exc}")
+                return
         with self.lock:
-            connection_changed = config.platform != self.config.platform
             policy_changed = (
                 config.module_policy != self.config.module_policy
                 or config.control_policy != self.config.control_policy
@@ -645,12 +673,11 @@ class UmecAgentService:
             self._mark_state_dirty_locked(full=True)
             if connection_changed:
                 old_platform_client = self.platform_client
-                self.platform_client = self._create_platform_client(config)
+                self.platform_client = new_platform_client
                 self.state.platform_connected = False
                 self.state.platform_status = "connecting" if self._running else "disconnected"
                 new_platform_client = self.platform_client
         if new_platform_client is not None:
-            self._configure_platform_client(new_platform_client)
             if old_platform_client is not None:
                 if self._running:
                     old_platform_client.loop_stop()
@@ -682,7 +709,7 @@ class UmecAgentService:
         return redacted
 
 
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser(description="Run UMEC MQTT v3 WirenBoard agent")
     parser.add_argument("--config", default=None, help="Path to public JSON config")
     parser.add_argument("--secret", default=None, help="Path to secret JSON config")
@@ -696,12 +723,17 @@ def main() -> None:
 
     config_path = Path(args.config) if args.config else DEFAULT_CONFIG_PATH
     secret_path = Path(args.secret) if args.secret else DEFAULT_SECRET_PATH
-    config = load_config(config_path, secret_path)
-    service = UmecAgentService(config, config_path=config_path, secret_path=secret_path)
+    try:
+        config = load_config(config_path, secret_path)
+        service = UmecAgentService(config, config_path=config_path, secret_path=secret_path)
+    except (OSError, TypeError, ValueError, ssl.SSLError) as exc:
+        LOGGER.error("configuration/client startup failed: %s", exc)
+        return CONFIG_ERROR_EXIT_STATUS
     signal.signal(signal.SIGTERM, lambda _signum, _frame: service.stop())
     signal.signal(signal.SIGINT, lambda _signum, _frame: service.stop())
     service.run()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
