@@ -18,7 +18,7 @@ def test_homeui_extension_manifest_contract():
         "GET /status",
         "GET /config",
         "GET /modules",
-        "GET /controls",
+        "POST /controls/query",
         "PUT /config",
         "PUT /modules",
         "PUT /controls",
@@ -47,7 +47,8 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert js.count('input(t("host")') == 1
     assert js.count('input(t("port")') == 1
     assert "export default UmecPage" in js
-    assert 'context.api.get(`/controls?deviceId=${encodeURIComponent(deviceId)}`)' in js
+    assert 'context.api.post("/controls/query", { deviceId })' in js
+    assert "/controls?deviceId" not in js
     assert 'context.api.put("/controls"' in js
 
 

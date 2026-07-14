@@ -66,8 +66,20 @@ def start_server(tmp_path):
     return server
 
 
-def request(server, path, *, method="GET", role="admin", body=None, extension_id=EXTENSION_ID, content_type="application/json"):
-    payload = json.dumps(body).encode("utf-8") if body is not None else b""
+def request(
+    server,
+    path,
+    *,
+    method="GET",
+    role="admin",
+    body=None,
+    raw_body=None,
+    extension_id=EXTENSION_ID,
+    content_type="application/json",
+):
+    payload = raw_body
+    if payload is None:
+        payload = json.dumps(body).encode("utf-8") if body is not None else b""
     headers = [
         f"{method} {path} HTTP/1.1",
         "Host: extension.local",
@@ -77,7 +89,7 @@ def request(server, path, *, method="GET", role="admin", body=None, extension_id
         headers.append(f"X-Homeui-User-Role: {role}")
     if extension_id is not None:
         headers.append(f"X-Homeui-Extension-Id: {extension_id}")
-    if body is not None and content_type is not None:
+    if (body is not None or raw_body is not None) and content_type is not None:
         headers.append(f"Content-Type: {content_type}")
     raw = ("\r\n".join(headers) + "\r\n\r\n").encode("ascii") + payload
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -220,8 +232,21 @@ def test_config_update_rejects_invalid_content_length_without_secret_leak(tmp_pa
 def test_controls_api_is_readable_by_all_roles_and_writable_only_by_admin(tmp_path):
     server = start_server(tmp_path)
     try:
+        assert request(
+            server,
+            "/controls/query",
+            method="POST",
+            role=None,
+            body={"deviceId": "wb-msw-v4_137"},
+        )[0] == 401
         for role in ("user", "operator", "admin"):
-            status, payload = request(server, "/controls?deviceId=wb-msw-v4_137", role=role)
+            status, payload = request(
+                server,
+                "/controls/query",
+                method="POST",
+                role=role,
+                body={"deviceId": "wb-msw-v4_137"},
+            )
             assert status == 200
             assert payload["device"]["stableId"] == "wb-msw-v4_137"
             assert [item["stableId"] for item in payload["controls"]] == ["Temperature", "Motion", "Buzzer"]
@@ -280,7 +305,42 @@ def test_controls_api_rejects_unknown_malformed_and_type_incompatible_mutations_
             assert "password" not in json.dumps(payload).lower()
         assert not (tmp_path / ".config.json.current").exists()
 
-        assert request(server, "/controls", role="user")[0] == 400
-        assert request(server, "/controls?deviceId=missing", role="user")[0] == 400
+        invalid_queries = [
+            {},
+            {"deviceId": ""},
+            {"deviceId": "missing"},
+            {"deviceId": 1},
+            {"deviceId": "wb-msw-v4_137", "extra": True},
+            {"deviceId": "a" * 256},
+            {"deviceId": "bad/id"},
+        ]
+        for query in invalid_queries:
+            status, payload = request(server, "/controls/query", method="POST", role="user", body=query)
+            assert status == 400
+            assert payload["error"]["code"] == "invalid_request"
+            assert "password" not in json.dumps(payload).lower()
+            assert "token" not in json.dumps(payload).lower()
+
+        for raw_body in (b"", b"{"):
+            status, payload = request(
+                server,
+                "/controls/query",
+                method="POST",
+                role="user",
+                raw_body=raw_body,
+            )
+            assert status == 400
+            assert payload["error"]["code"] == "invalid_json"
+
+        assert request(server, "/controls/query", method="POST", role="user")[0] == 415
+        assert request(
+            server,
+            "/controls/query",
+            method="POST",
+            role="user",
+            body={"deviceId": "wb-msw-v4_137"},
+            content_type="text/plain",
+        )[0] == 415
+        assert request(server, "/controls?deviceId=wb-msw-v4_137", role="user")[0] == 404
     finally:
         server.stop()

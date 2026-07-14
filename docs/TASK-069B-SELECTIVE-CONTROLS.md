@@ -80,11 +80,18 @@ commands or threshold fields for non-numeric controls before any write.
 ## HomeUI and security
 
 The existing `integrations/umec-mqtt-v3` extension and Unix socket add only
-`GET /controls` and `PUT /controls`. All authenticated HomeUI roles may read.
-Only verified `admin` role requests may write. The existing same-origin proxy,
-extension ID check, request size/thread bounds, and no-store responses remain in
-effect. Neither endpoint exposes credentials, local MQTT settings, bind hosts,
-Unix paths, tokens, or raw runtime limits.
+`POST /controls/query` and `PUT /controls`. The read-only query POST accepts an
+exact JSON object containing one bounded native `deviceId`; all authenticated
+HomeUI roles may read. Only verified `admin` role requests may write. The
+existing same-origin proxy, extension ID check, request size/thread bounds, and
+no-store responses remain in effect. Neither endpoint exposes credentials,
+local MQTT settings, bind hosts, Unix paths, tokens, or raw runtime limits.
+
+The query-free POST is a compatibility correction for the installed trusted
+HomeUI proxy, which forwards the allowlisted path but drops URL query strings.
+The earlier extension-internal `GET /controls?deviceId=...` call therefore
+reached `/controls` without a device ID and returned HTTP 400. Version `0.2.14`
+removes that broken UI contract without adding a compatibility route.
 
 The device table retains its independent publication switch and adds an explicit
 control action. The control view supports search, filtered bulk selection,
@@ -101,6 +108,9 @@ roles/redaction/validation, static EN/RU parity and responsive control-editor
 markers, package content, reproducibility, and Python 3.9 syntax. No physical
 controller install, service restart, platform traffic, or browser visual
 acceptance is part of this coding run.
+
+The regression release remains one `wb-umec-mqtt-v3-agent` deb using the trusted
+HomeUI Unix socket. It adds no second package and no public TCP agent endpoint.
 
 ## Live acceptance evidence
 

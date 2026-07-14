@@ -201,11 +201,17 @@ The package-owned manifest is installed at
 GET /status
 GET /config
 GET /modules
-GET /controls
+POST /controls/query
 PUT /config
 PUT /modules
 PUT /controls
 ```
+
+Control reads use JSON `{ "deviceId": "..." }` on the query-free
+`POST /controls/query` route. This read-only POST is required because the
+installed trusted HomeUI extension proxy forwards allowlisted paths but drops
+URL query strings. It has the same verified User/Operator/Administrator read
+access as the other extension reads; `PUT /controls` remains Administrator-only.
 
 The agent package has one direct HomeUI runtime dependency:
 `wb-mqtt-homeui (>= 2.238.3)`. The matching `wb-homeui-backend` is an exact,
@@ -248,7 +254,7 @@ its matching backend, the operator receives one application artifact and runs
 one install command:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.2.13_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.2.14_all.deb
 ```
 
 APT installs the agent and resolves the HomeUI packages from the configured
@@ -316,6 +322,12 @@ or heartbeat fields, out-of-range heartbeat values, non-finite/negative
 thresholds, and oversized requests before the existing atomic public/secret
 generation write.
 
+Version `0.2.14` migrates the extension-internal control read contract from the
+non-working `GET /controls?deviceId=...` form to body-bearing
+`POST /controls/query`. No configuration migration is required. The release
+remains one `wb-umec-mqtt-v3-agent` Debian package, uses the existing trusted
+HomeUI Unix-socket proxy, and adds no public TCP agent endpoint.
+
 Clean-device verification:
 
 ```bash
@@ -372,7 +384,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.13_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.14_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes. It also rejects staged Python packages with missing relative imports.

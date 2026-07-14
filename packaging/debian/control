@@ -1,5 +1,5 @@
 Package: wb-umec-mqtt-v3-agent
-Version: 0.2.13
+Version: 0.2.14
 Section: net
 Priority: optional
 Architecture: all

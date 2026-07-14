@@ -11,7 +11,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 from .config import AgentConfig, ControlPolicy, ControlPolicyEntry, ModulePolicy, redacted_config
 from .config_store import apply_config_update
@@ -119,13 +119,6 @@ class UmecHomeUiSocketServer:
                 if path == "/modules":
                     self._send_json(HTTPStatus.OK, {"modules": outer.modules_provider()}, no_store=True)
                     return
-                if path == "/controls":
-                    try:
-                        device_id = _query_device_id(self.path)
-                        self._send_json(HTTPStatus.OK, outer.controls_provider(device_id), no_store=True)
-                    except (ValueError, TypeError, OverflowError) as exc:
-                        self._send_error(HTTPStatus.BAD_REQUEST, "invalid_request", _safe_message(str(exc)))
-                    return
                 self._send_error(HTTPStatus.NOT_FOUND, "not_found", "Not found")
 
             def do_PUT(self) -> None:  # noqa: N802
@@ -174,7 +167,29 @@ class UmecHomeUiSocketServer:
                     self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, "internal_error", "Internal server error")
 
             def do_POST(self) -> None:  # noqa: N802
-                self._send_error(HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed", "Method not allowed")
+                path = _path(self.path)
+                role = self._verified_role()
+                if role is None:
+                    return
+                if path != "/controls/query":
+                    self._send_error(HTTPStatus.NOT_FOUND, "not_found", "Not found")
+                    return
+                if not _is_json_content_type(self.headers.get("Content-Type", "")):
+                    self._send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type", "Content-Type must be application/json")
+                    return
+                try:
+                    device_id = _body_device_id(self._json_body())
+                    self._send_json(HTTPStatus.OK, outer.controls_provider(device_id), no_store=True)
+                except json.JSONDecodeError:
+                    self._send_error(HTTPStatus.BAD_REQUEST, "invalid_json", "Invalid JSON")
+                except UnicodeDecodeError:
+                    self._send_error(HTTPStatus.BAD_REQUEST, "invalid_utf8", "Request body must be UTF-8")
+                except TimeoutError:
+                    self._send_error(HTTPStatus.REQUEST_TIMEOUT, "request_timeout", "Request timed out")
+                except (ValueError, TypeError, OverflowError) as exc:
+                    self._send_error(HTTPStatus.BAD_REQUEST, "invalid_request", _safe_message(str(exc)))
+                except Exception:
+                    self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, "internal_error", "Internal server error")
 
             def do_DELETE(self) -> None:  # noqa: N802
                 self._send_error(HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed", "Method not allowed")
@@ -463,11 +478,12 @@ def _path(raw_path: str) -> str:
     return urlsplit(raw_path).path
 
 
-def _query_device_id(raw_path: str) -> str:
-    query = parse_qs(urlsplit(raw_path).query, keep_blank_values=True, strict_parsing=True)
-    if set(query) != {"deviceId"} or len(query["deviceId"]) != 1:
-        raise ValueError("exactly one deviceId query parameter is required")
-    device_id = query["deviceId"][0]
+def _body_device_id(payload: dict[str, Any]) -> str:
+    if set(payload) != {"deviceId"}:
+        raise ValueError("request must contain exactly one deviceId field")
+    device_id = payload["deviceId"]
+    if not isinstance(device_id, str):
+        raise ValueError("deviceId must be a bounded native device id")
     if not device_id or len(device_id) > 255 or "/" in device_id or "\x00" in device_id:
         raise ValueError("deviceId must be a bounded native device id")
     return device_id

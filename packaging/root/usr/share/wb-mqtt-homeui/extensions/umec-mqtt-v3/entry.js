@@ -247,7 +247,7 @@ function mount(root, context) {
     state.messageKey = "";
     render();
     try {
-      const response = await context.api.get(`/controls?deviceId=${encodeURIComponent(deviceId)}`);
+      const response = await context.api.post("/controls/query", { deviceId });
       state.selectedDevice = { ...state.selectedDevice, ...(response.device || {}) };
       state.controls = Array.isArray(response.controls) ? response.controls.map((item) => ({ ...item })) : [];
     } catch (_error) {
