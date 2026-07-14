@@ -14,13 +14,7 @@ const messages = {
     deviceStale: "Device data stale",
     deviceId: "Device",
     error: "Error",
-    fieldGuide: "Field reference",
-    fieldGuideCredentials: "MQTT username and password are not edited here. Set them with wb-umec-mqtt-v3-agent-setup or the root-only secret config from the integration card.",
-    fieldGuideDeviceId: "Device is the stable controller ID in UMEC. Use a unique ID from the object or gateway card.",
-    fieldGuideHost: "Host is the UMEC MQTT broker host from the project integration settings.",
-    fieldGuidePort: "Port is the broker port from the same settings. Usually 8883 for secure MQTT TCP.",
-    fieldGuideTenant: "Tenant is the namespace used in MQTT topics. It is issued by the UMEC platform for the project.",
-    fieldGuideTransport: "Transport selects secure MQTT TCP or secure WebSocket. Use WebSocket only when the platform card explicitly gives a WSS path.",
+    help: "Help",
     filter: "Filter",
     heartbeat: "Heartbeat, seconds",
     host: "Host",
@@ -57,16 +51,6 @@ const messages = {
     sensorDisconnected: "Sensor disconnected",
     sensorStale: "Sensor stale",
     services: "Services",
-    setupGuide: "How to configure",
-    setupIntro: "Fill this page from the UMEC project integration card, then publish only the devices and controls that must be visible in the platform.",
-    setupStepCredentialsText: "Copy broker host, port, tenant, controller ID, MQTT username and password from the UMEC integration card. Do not send credentials to chat logs.",
-    setupStepCredentialsTitle: "1. Get integration data",
-    setupStepDevicesText: "Use the device table to enable physical devices. Open controls to select values, heartbeat and numeric threshold. Service devices stay off unless the project explicitly needs them.",
-    setupStepDevicesTitle: "3. Select telemetry",
-    setupStepFieldsText: "Write host, port, tenant, device ID, transport and MQTT version here. Save as Administrator. Secret credentials are configured outside this page.",
-    setupStepFieldsTitle: "2. Fill connection fields",
-    setupStepVerifyText: "Status should show local MQTT and platform MQTT as connected. If data is missing, check DNS, time/NTP, TLS certificates, credentials and selected controls.",
-    setupStepVerifyTitle: "4. Verify status",
     stableId: "Stable ID",
     status: "Status",
     statusConnected: "connected",
@@ -74,10 +58,6 @@ const messages = {
     statusDisconnected: "disconnected",
     tenant: "Tenant",
     threshold: "Threshold",
-    troubleshooting: "Troubleshooting",
-    troubleshootingAuth: "Authentication errors usually mean wrong username/password or tenant/device pair.",
-    troubleshootingData: "No telemetry usually means the device or its controls are not selected, or WB has not published a current value yet.",
-    troubleshootingNetwork: "Connection errors usually mean DNS, firewall, port, TLS certificate or controller time problem.",
     tls: "TLS",
     transport: "Transport",
     secureTcp: "Secure MQTT TCP",
@@ -106,13 +86,7 @@ const messages = {
     deviceStale: "Данные устройства устарели",
     deviceId: "Устройство",
     error: "Ошибка",
-    fieldGuide: "Справочник полей",
-    fieldGuideCredentials: "MQTT логин и пароль здесь не меняются. Их задают через wb-umec-mqtt-v3-agent-setup или root-only secret config из карточки интеграции.",
-    fieldGuideDeviceId: "Устройство - стабильный ID контроллера в UMEC. Используйте уникальный ID из карточки объекта или шлюза.",
-    fieldGuideHost: "Хост - адрес UMEC MQTT broker из настроек интеграции проекта.",
-    fieldGuidePort: "Порт - порт broker из тех же настроек. Обычно 8883 для secure MQTT TCP.",
-    fieldGuideTenant: "Тенант - namespace для MQTT topics. Его выдает UMEC platform для проекта.",
-    fieldGuideTransport: "Транспорт выбирает secure MQTT TCP или secure WebSocket. WebSocket нужен только если в карточке platform явно указан WSS path.",
+    help: "Помощь",
     filter: "Фильтр",
     heartbeat: "Период heartbeat, секунд",
     host: "Хост",
@@ -149,16 +123,6 @@ const messages = {
     sensorDisconnected: "Датчик отключен",
     sensorStale: "Данные датчика устарели",
     services: "Сервисы",
-    setupGuide: "Как настроить",
-    setupIntro: "Заполните страницу данными из карточки интеграции UMEC проекта, затем включите только те устройства и каналы, которые должны быть видны на platform.",
-    setupStepCredentialsText: "Скопируйте broker host, port, tenant, controller ID, MQTT логин и пароль из карточки интеграции UMEC. Не отправляйте учетные данные в чаты и логи.",
-    setupStepCredentialsTitle: "1. Получить данные интеграции",
-    setupStepDevicesText: "В таблице устройств включите физические устройства. В каналах выберите значения, heartbeat и числовой threshold. Сервисные устройства оставляйте выключенными, если проект явно их не требует.",
-    setupStepDevicesTitle: "3. Выбрать телеметрию",
-    setupStepFieldsText: "Запишите здесь host, port, tenant, device ID, transport и MQTT version. Сохраняет Administrator. Секретные учетные данные настраиваются вне этой страницы.",
-    setupStepFieldsTitle: "2. Заполнить поля подключения",
-    setupStepVerifyText: "Статус должен показывать local MQTT и platform MQTT как подключенные. Если данных нет, проверьте DNS, время/NTP, TLS certificates, учетные данные и выбранные каналы.",
-    setupStepVerifyTitle: "4. Проверить статус",
     stableId: "Стабильный ID",
     status: "Статус",
     statusConnected: "подключено",
@@ -166,10 +130,6 @@ const messages = {
     statusDisconnected: "отключено",
     tenant: "Тенант",
     threshold: "Порог",
-    troubleshooting: "Диагностика",
-    troubleshootingAuth: "Ошибки authentication обычно означают неверный username/password или пару tenant/device.",
-    troubleshootingData: "Нет телеметрии обычно означает, что устройство или каналы не выбраны, либо WB еще не опубликовал текущее значение.",
-    troubleshootingNetwork: "Ошибки подключения обычно связаны с DNS, firewall, port, TLS certificate или временем контроллера.",
     tls: "TLS",
     transport: "Транспорт",
     secureTcp: "Защищённый MQTT TCP",
@@ -383,7 +343,7 @@ function mount(root, context) {
     });
     return `
       <section class="umec-section">
-        <div class="umec-heading"><h2>UMEC MQTT v3</h2>${languageControl()}</div>
+        <div class="umec-heading"><div><h2>UMEC MQTT v3</h2><a class="umec-help-link" href="#/integrations/umec-mqtt-v3-help">${escapeHtml(t("help"))}</a></div>${languageControl()}</div>
         <div class="umec-grid">
           ${field(t("access"), t("access"))}
           ${field(t("mqtt"), `${translatedStatus(state.status.localMqttStatus, t)} / ${translatedStatus(state.status.platformMqttStatus, t)}`)}
@@ -409,7 +369,6 @@ function mount(root, context) {
         </div>
         <button type="submit" ${!context.isAdmin || state.saving ? "disabled" : ""}>${escapeHtml(state.saving ? t("loading") : t("save"))}</button>
       </form>
-      ${renderSetupGuide(t)}
       <section class="umec-section">
         <div class="umec-toolbar">
           <label class="umec-visually-hidden" for="umec-device-search">${escapeHtml(t("search"))}</label>
@@ -554,41 +513,6 @@ function selectInput(label, name, choices, current, enabled) {
   return `<label><span>${escapeHtml(label)}</span><select name="${name}" ${enabled ? "" : "disabled"}>${choices.map(([value, text]) => option(value, text, current)).join("")}</select></label>`;
 }
 
-function renderSetupGuide(t) {
-  const steps = [
-    ["setupStepCredentialsTitle", "setupStepCredentialsText"],
-    ["setupStepFieldsTitle", "setupStepFieldsText"],
-    ["setupStepDevicesTitle", "setupStepDevicesText"],
-    ["setupStepVerifyTitle", "setupStepVerifyText"]
-  ];
-  const fields = [
-    ["host", "fieldGuideHost"],
-    ["port", "fieldGuidePort"],
-    ["tenant", "fieldGuideTenant"],
-    ["deviceId", "fieldGuideDeviceId"],
-    ["transport", "fieldGuideTransport"],
-    ["login", "fieldGuideCredentials"]
-  ];
-  const troubleshooting = ["troubleshootingNetwork", "troubleshootingAuth", "troubleshootingData"];
-  return `<section class="umec-section umec-guide">
-    <h3>${escapeHtml(t("setupGuide"))}</h3>
-    <p>${escapeHtml(t("setupIntro"))}</p>
-    <div class="umec-guide-grid">
-      ${steps.map(([title, text]) => guideCard(t(title), t(text))).join("")}
-    </div>
-    <h4>${escapeHtml(t("fieldGuide"))}</h4>
-    <dl class="umec-guide-list">
-      ${fields.map(([label, text]) => `<div><dt>${escapeHtml(t(label))}</dt><dd>${escapeHtml(t(text))}</dd></div>`).join("")}
-    </dl>
-    <h4>${escapeHtml(t("troubleshooting"))}</h4>
-    <ul class="umec-guide-bullets">${troubleshooting.map((key) => `<li>${escapeHtml(t(key))}</li>`).join("")}</ul>
-  </section>`;
-}
-
-function guideCard(title, text) {
-  return `<article class="umec-guide-card"><h4>${escapeHtml(title)}</h4><p>${escapeHtml(text)}</p></article>`;
-}
-
 function option(value, label, current) {
   return `<option value="${value}" ${value === current ? "selected" : ""}>${escapeHtml(label)}</option>`;
 }
@@ -660,7 +584,7 @@ const styles = `
 .umec-page button{min-height:36px;border:1px solid var(--primary-color,#2f80ed);border-radius:6px;background:var(--primary-color,#2f80ed);color:#fff;padding:6px 12px;white-space:nowrap}.umec-page button.umec-secondary{background:transparent;color:var(--primary-color,#2f80ed)}
 .umec-language button{min-height:30px;border-radius:0;background:transparent;color:inherit;padding:3px 8px}.umec-language button:nth-of-type(1){border-radius:6px 0 0 6px}.umec-language button:nth-of-type(2){margin-left:-1px;border-radius:0 6px 6px 0}.umec-language button.umec-language-active{position:relative;background:var(--primary-color,#2f80ed);color:#fff}
 .umec-grid,.umec-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.umec-field,.umec-form-grid label{display:flex;flex-direction:column;gap:6px;min-width:0}.umec-field span,.umec-form-grid span,.umec-mobile-label{font-size:12px;color:var(--text-muted,#667085)}.umec-field b{font-size:14px;overflow-wrap:anywhere}
-.umec-guide>p{margin:0 0 14px;color:var(--text-muted,#667085);line-height:1.45}.umec-guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:16px}.umec-guide-card{border:1px solid var(--border-color,#d7dde5);border-radius:8px;padding:12px;background:var(--input-bg,#fff);min-width:0}.umec-guide h4{margin:0 0 8px;font-size:14px}.umec-guide-card p{margin:0;line-height:1.4}.umec-guide-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin:0 0 16px}.umec-guide-list div{min-width:0}.umec-guide-list dt{font-weight:600}.umec-guide-list dd{margin:3px 0 0;color:var(--text-muted,#667085);line-height:1.4;overflow-wrap:anywhere}.umec-guide-bullets{margin:0;padding-left:20px}.umec-guide-bullets li{margin:5px 0;line-height:1.4}
+.umec-help-link{display:inline-flex;align-items:center;min-height:36px;margin-top:8px;border:1px solid var(--primary-color,#2f80ed);border-radius:6px;padding:0 12px;color:var(--primary-color,#2f80ed);text-decoration:none;box-sizing:border-box;max-width:100%;overflow-wrap:anywhere}
 .umec-page input,.umec-page select{min-height:36px;border:1px solid var(--border-color,#cbd5e1);border-radius:6px;padding:6px 8px;background:var(--input-bg,#fff);color:inherit;box-sizing:border-box}.umec-check{justify-content:end}.umec-check input{width:18px;min-height:18px}
 .umec-page button:disabled,.umec-page input:disabled{opacity:.55}.umec-page button:focus-visible,.umec-page input:focus-visible,.umec-page select:focus-visible{outline:2px solid var(--primary-color,#2f80ed);outline-offset:2px}.umec-toolbar{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap}.umec-toolbar input{flex:1 1 220px}.umec-control-toolbar button{flex:none}
 .umec-table{display:flex;flex-direction:column;border-top:1px solid var(--border-color,#d7dde5)}.umec-row{display:grid;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border-color,#d7dde5)}.umec-device-row{grid-template-columns:1.25fr .85fr 1.2fr .65fr 86px 150px}.umec-control-row{grid-template-columns:64px 1.15fr 1.2fr .65fr 1fr 120px 145px}.umec-row>span{overflow-wrap:anywhere}.umec-head{font-weight:600;color:var(--text-muted,#667085)}
@@ -668,7 +592,7 @@ const styles = `
 .umec-visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:900px){.umec-control-row{grid-template-columns:52px 1fr 1fr}.umec-control-row>*:nth-child(n+4){grid-column:2/4}.umec-control-row label:nth-last-child(-n+2){grid-column:auto}.umec-mobile-label{display:block}.umec-head.umec-control-row{display:none}}
 @media(max-width:760px){.umec-device-row{grid-template-columns:1fr}.umec-head.umec-device-row{display:none}.umec-page{padding:8px}.umec-section{padding:12px}.umec-heading{align-items:flex-start}.umec-language>span{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.umec-control-toolbar button{flex:1 1 auto}}
-@media(max-width:520px){.umec-heading{flex-direction:column-reverse}.umec-control-row{grid-template-columns:44px 1fr}.umec-control-row>*:nth-child(n+3){grid-column:2}.umec-control-row label:nth-last-child(-n+2){grid-column:2}.umec-toolbar>*{width:100%}.umec-actions button{width:100%}}
+@media(max-width:520px){.umec-heading{flex-direction:column-reverse}.umec-heading>div{max-width:100%}.umec-control-row{grid-template-columns:44px 1fr}.umec-control-row>*:nth-child(n+3){grid-column:2}.umec-control-row label:nth-last-child(-n+2){grid-column:2}.umec-toolbar>*{width:100%}.umec-actions button{width:100%}}
 `;
 
 export default UmecPage;

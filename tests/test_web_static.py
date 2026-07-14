@@ -5,6 +5,8 @@ from pathlib import Path
 
 MANIFEST = Path("packaging/root/usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json")
 ENTRY = Path("packaging/root/usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js")
+HELP_MANIFEST = Path("packaging/root/usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3-help.json")
+HELP_ENTRY = Path("packaging/root/usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/help.js")
 
 
 def test_homeui_extension_manifest_contract():
@@ -22,6 +24,19 @@ def test_homeui_extension_manifest_contract():
         "PUT /config",
         "PUT /modules",
         "PUT /controls",
+    }
+
+
+def test_homeui_help_extension_manifest_contract():
+    manifest = json.loads(HELP_MANIFEST.read_text(encoding="utf-8"))
+    assert manifest == {
+        "id": "umec-mqtt-v3-help",
+        "route": "integrations/umec-mqtt-v3-help",
+        "title": {"ru": "UMEC MQTT v3: Помощь", "en": "UMEC MQTT v3: Help"},
+        "entry": "/extensions/umec-mqtt-v3/help.js",
+        "socket": "/run/wb-umec-mqtt-v3-agent/homeui.sock",
+        "api": [],
+        "minimum_write_role": "admin",
     }
 
 
@@ -50,6 +65,29 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert 'context.api.post("/controls/query", { deviceId })' in js
     assert "/controls?deviceId" not in js
     assert 'context.api.put("/controls"' in js
+    assert 'href="#/integrations/umec-mqtt-v3-help"' in js
+    assert "renderSetupGuide" not in js
+    assert "umec-guide-card" not in js
+    assert "setupStepCredentialsText" not in js
+
+
+def test_help_bundle_has_localized_guide_and_safe_back_navigation():
+    js = HELP_ENTRY.read_text(encoding="utf-8")
+    en = set(re.findall(r"\n    ([a-zA-Z][a-zA-Z0-9]*):", js.split("  ru: {", 1)[0]))
+    ru = set(re.findall(r"\n    ([a-zA-Z][a-zA-Z0-9]*):", js.split("  ru: {", 1)[1].split("\n  }", 1)[0]))
+    assert en == ru
+    assert 'String(context.i18n.language || "").toLowerCase().startsWith("en") ? "en" : "ru"' in js
+    assert "setupStepCredentialsText" in js
+    assert "fieldGuideCredentials" in js
+    assert "troubleshootingNetwork" in js
+    assert 'href="#/integrations/umec-mqtt-v3"' in js
+    assert "context.api" not in js
+    assert "window.location" not in js
+    assert "Authorization" not in js
+    assert "bearer" not in js.lower()
+    assert "export default UmecHelpPage" in js
+    assert "overflow-wrap:anywhere" in js
+    assert "@media(max-width:520px)" in js
 
 
 def test_extension_language_control_follows_homeui_and_switches_locally_for_all_roles():
