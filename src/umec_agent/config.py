@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,7 @@ MAX_SECRET_LENGTH = 4096
 DEFAULT_CONTROL_HEARTBEAT_SEC = 60
 MAX_CONTROL_POLICY_DEVICES = 4096
 MAX_CONTROL_POLICY_ENTRIES = 16384
+MAX_WEBSOCKET_PATH_LENGTH = 255
 
 
 @dataclass(frozen=True)
@@ -36,6 +39,16 @@ class PlatformMqttConfig:
     tls: bool = True
     ca_file: str | None = None
     insecure_tls: bool = False
+    transport: str = "tcp"
+    websocket_path: str = "/mqtt"
+    protocol_version: str = "3.1.1"
+    client_cert_file: str | None = None
+    client_key_file: str | None = None
+    client_key_password: str | None = None
+
+    @property
+    def mtls_configured(self) -> bool:
+        return bool(self.client_cert_file and self.client_key_file)
 
 
 @dataclass(frozen=True)
@@ -151,8 +164,10 @@ def redacted_config(config: AgentConfig) -> dict[str, Any]:
             "username_configured": bool(config.platform.username),
             "password_configured": bool(config.platform.password),
             "tls": config.platform.tls,
-            "ca_file": config.platform.ca_file,
-            "insecure_tls": config.platform.insecure_tls,
+            "transport": config.platform.transport,
+            "websocket_path": config.platform.websocket_path,
+            "protocol_version": config.platform.protocol_version,
+            "mtls_configured": config.platform.mtls_configured,
         },
         "web": {
             "enabled": config.web.enabled,
@@ -202,10 +217,29 @@ def load_config_from_raw(public: dict[str, Any], secret: dict[str, Any] | None =
     platform_tls = _bool(platform_raw.get("tls", True), "platform.tls")
     insecure_tls = _bool(platform_raw.get("insecure_tls", False), "platform.insecure_tls")
     ca_file = _optional_string(platform_raw.get("ca_file"), "platform.ca_file")
+    transport = _choice(platform_raw.get("transport", "tcp"), "platform.transport", {"tcp", "websocket"})
+    websocket_path = _websocket_path(platform_raw.get("websocket_path", "/mqtt"))
+    protocol_version = _choice(
+        platform_raw.get("protocol_version", "3.1.1"),
+        "platform.protocol_version",
+        {"3.1.1", "5.0"},
+    )
+    client_cert_file = _optional_private_file_path(platform_raw.get("client_cert_file"), "platform.client_cert_file")
+    client_key_file = _optional_private_file_path(platform_raw.get("client_key_file"), "platform.client_key_file")
+    client_key_password = _optional_secret_string(platform_raw.get("client_key_password"), "platform.client_key_password")
     if not platform_tls and ca_file:
         raise ValueError("platform.ca_file requires platform.tls")
     if not platform_tls and insecure_tls:
         raise ValueError("platform.insecure_tls requires platform.tls")
+    if bool(client_cert_file) != bool(client_key_file):
+        raise ValueError("platform.client_cert_file and platform.client_key_file must be configured together")
+    if client_key_password and not client_key_file:
+        raise ValueError("platform.client_key_password requires client certificate and key files")
+    if not platform_tls and (client_cert_file or client_key_file or client_key_password):
+        raise ValueError("platform mTLS requires platform.tls")
+    if client_cert_file and client_key_file:
+        validate_mtls_file(client_cert_file, "platform.client_cert_file")
+        validate_mtls_file(client_key_file, "platform.client_key_file")
 
     platform = PlatformMqttConfig(
         host=_identifier(platform_raw.get("host"), "platform.host", allow_dot=True),
@@ -217,6 +251,12 @@ def load_config_from_raw(public: dict[str, Any], secret: dict[str, Any] | None =
         tls=platform_tls,
         ca_file=ca_file,
         insecure_tls=insecure_tls,
+        transport=transport,
+        websocket_path=websocket_path,
+        protocol_version=protocol_version,
+        client_cert_file=client_cert_file,
+        client_key_file=client_key_file,
+        client_key_password=client_key_password,
     )
 
     local_mqtt = LocalMqttConfig(
@@ -282,6 +322,11 @@ def public_config_payload(config: AgentConfig) -> dict[str, Any]:
             "tls": config.platform.tls,
             "ca_file": config.platform.ca_file,
             "insecure_tls": config.platform.insecure_tls,
+            "transport": config.platform.transport,
+            "websocket_path": config.platform.websocket_path,
+            "protocol_version": config.platform.protocol_version,
+            "client_cert_file": config.platform.client_cert_file,
+            "client_key_file": config.platform.client_key_file,
         },
         "web": {
             "enabled": config.web.enabled,
@@ -311,6 +356,7 @@ def secret_config_payload(config: AgentConfig) -> dict[str, Any]:
         "platform": {
             "username": config.platform.username,
             "password": config.platform.password,
+            "client_key_password": config.platform.client_key_password,
         },
         "local_mqtt": {
             "username": config.local_mqtt.username,
@@ -362,6 +408,42 @@ def _optional_secret_string(value: Any, field: str) -> str | None:
     if value is not None and (value == "" or value.strip() == ""):
         raise ValueError(f"{field} must not be empty")
     return value
+
+
+def _choice(value: Any, field: str, allowed: set[str]) -> str:
+    if not isinstance(value, str) or value not in allowed:
+        raise ValueError(f"{field} must be one of: {', '.join(sorted(allowed))}")
+    return value
+
+
+def _websocket_path(value: Any) -> str:
+    if not isinstance(value, str) or not value.startswith("/") or len(value) > MAX_WEBSOCKET_PATH_LENGTH:
+        raise ValueError("platform.websocket_path must be a bounded absolute path")
+    if "\x00" in value or "#" in value or "?" in value or "\\" in value or ".." in value.split("/"):
+        raise ValueError("platform.websocket_path must be a safe path without query or fragment")
+    return value
+
+
+def _optional_private_file_path(value: Any, field: str) -> str | None:
+    value = _optional_string(value, field)
+    if value is None:
+        return None
+    path = os.path.abspath(value)
+    if path != value or "\x00" in value or ".." in value.split(os.sep):
+        raise ValueError(f"{field} must be an absolute normalized local file path")
+    return value
+
+
+def validate_mtls_file(path_value: str, field: str) -> None:
+    """Validate mTLS material immediately before handing its path to OpenSSL."""
+    try:
+        info = os.lstat(path_value)
+    except OSError as exc:
+        raise ValueError(f"{field} is not an accessible private file") from exc
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"{field} must be a regular non-symlink file")
+    if info.st_uid != 0 or info.st_mode & 0o077:
+        raise ValueError(f"{field} must be owned by root and not accessible by group or others")
 
 
 def _identifier(value: Any, field: str, *, allow_dot: bool = False) -> str:

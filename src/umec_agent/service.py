@@ -19,7 +19,7 @@ except ImportError as exc:  # pragma: no cover - startup guard
     raise SystemExit("python3-paho-mqtt is required") from exc
 
 from .commands import CommandError, P2dAction, PlatformResponse, parse_platform_payload
-from .config import DEFAULT_CONFIG_PATH, DEFAULT_SECRET_PATH, AgentConfig, load_config
+from .config import DEFAULT_CONFIG_PATH, DEFAULT_SECRET_PATH, AgentConfig, load_config, validate_mtls_file
 from .http import UmecHomeUiSocketServer
 from .local_wb import SERVICE_DEVICES, WirenBoardSnapshot
 from .protocol import (
@@ -91,8 +91,9 @@ class UmecAgentService:
         self.lock = threading.RLock()
         self.publish_lock = threading.Lock()
         self.stop_event = threading.Event()
+        self._running = False
         self.local_client = self._create_mqtt_client(f"umec-local-{config.platform.device_id}")
-        self.platform_client = self._create_mqtt_client(config.platform.device_id)
+        self.platform_client = self._create_platform_client(config)
         self._configure_clients()
         self.http_server = UmecHomeUiSocketServer(
             config=config,
@@ -105,6 +106,7 @@ class UmecAgentService:
         )
 
     def run(self) -> None:
+        self._running = True
         self._connect_clients()
         self.http_server.start()
         self.local_client.loop_start()
@@ -115,6 +117,7 @@ class UmecAgentService:
                 self._publish_due_messages()
                 self.stop_event.wait(1.0)
         finally:
+            self._running = False
             self.http_server.stop()
             self.local_client.loop_stop()
             self.platform_client.loop_stop()
@@ -133,21 +136,31 @@ class UmecAgentService:
                 self.config.local_mqtt.username,
                 self.config.local_mqtt.password,
             )
+        self._configure_platform_client(self.platform_client)
 
-        self.platform_client.on_connect = self._on_platform_connect
-        self.platform_client.on_disconnect = self._on_platform_disconnect
-        self.platform_client.on_message = self._on_platform_message
+    def _configure_platform_client(self, client: mqtt.Client) -> None:
+        client.on_connect = self._on_platform_connect
+        client.on_disconnect = self._on_platform_disconnect
+        client.on_message = self._on_platform_message
         if self.config.platform.username:
-            self.platform_client.username_pw_set(
+            client.username_pw_set(
                 self.config.platform.username,
                 self.config.platform.password,
             )
         if self.config.platform.tls:
-            self.platform_client.tls_set(
+            if self.config.platform.client_cert_file:
+                validate_mtls_file(self.config.platform.client_cert_file, "platform.client_cert_file")
+                validate_mtls_file(self.config.platform.client_key_file or "", "platform.client_key_file")
+            client.tls_set(
                 ca_certs=self.config.platform.ca_file,
+                certfile=self.config.platform.client_cert_file,
+                keyfile=self.config.platform.client_key_file,
+                keyfile_password=self.config.platform.client_key_password,
                 cert_reqs=ssl.CERT_NONE if self.config.platform.insecure_tls else ssl.CERT_REQUIRED,
             )
-            self.platform_client.tls_insecure_set(self.config.platform.insecure_tls)
+            client.tls_insecure_set(self.config.platform.insecure_tls)
+        if self.config.platform.transport == "websocket":
+            client.ws_set_options(path=self.config.platform.websocket_path)
 
     def _connect_clients(self) -> None:
         with self.lock:
@@ -161,6 +174,18 @@ class UmecAgentService:
         if callback_api_version is None:
             return mqtt.Client(client_id=client_id)
         return mqtt.Client(callback_api_version=callback_api_version, client_id=client_id)
+
+    def _create_platform_client(self, config: AgentConfig) -> mqtt.Client:
+        protocol = mqtt.MQTTv5 if config.platform.protocol_version == "5.0" else mqtt.MQTTv311
+        kwargs = {
+            "client_id": config.platform.device_id,
+            "protocol": protocol,
+            "transport": "websockets" if config.platform.transport == "websocket" else "tcp",
+        }
+        callback_api_version = getattr(getattr(mqtt, "CallbackAPIVersion", None), "VERSION2", None)
+        if callback_api_version is not None:
+            kwargs["callback_api_version"] = callback_api_version
+        return mqtt.Client(**kwargs)
 
     def _on_local_connect(
         self,
@@ -600,7 +625,10 @@ class UmecAgentService:
             return self.snapshot.control_summaries(device_id, self.config.control_policy)
 
     def _config_updated(self, config: AgentConfig) -> None:
+        old_platform_client: mqtt.Client | None = None
+        new_platform_client: mqtt.Client | None = None
         with self.lock:
+            connection_changed = config.platform != self.config.platform
             policy_changed = (
                 config.module_policy != self.config.module_policy
                 or config.control_policy != self.config.control_policy
@@ -615,6 +643,21 @@ class UmecAgentService:
                 self.tracker.reset()
             self._mark_inventory_dirty_locked()
             self._mark_state_dirty_locked(full=True)
+            if connection_changed:
+                old_platform_client = self.platform_client
+                self.platform_client = self._create_platform_client(config)
+                self.state.platform_connected = False
+                self.state.platform_status = "connecting" if self._running else "disconnected"
+                new_platform_client = self.platform_client
+        if new_platform_client is not None:
+            self._configure_platform_client(new_platform_client)
+            if old_platform_client is not None:
+                if self._running:
+                    old_platform_client.loop_stop()
+                old_platform_client.disconnect()
+            if self._running:
+                new_platform_client.connect_async(config.platform.host, config.platform.port, keepalive=60)
+                new_platform_client.loop_start()
 
     def _mark_inventory_dirty_locked(self) -> None:
         self.state.inventory_dirty = True
@@ -631,6 +674,7 @@ class UmecAgentService:
         redacted = text
         for secret in (
             self.config.platform.password,
+            self.config.platform.client_key_password,
             self.config.local_mqtt.password,
         ):
             if secret:

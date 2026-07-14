@@ -10,7 +10,12 @@
     "device_id": "wb-aw4otjo3-v3",
     "tls": true,
     "ca_file": null,
-    "insecure_tls": false
+    "insecure_tls": false,
+    "transport": "tcp",
+    "websocket_path": "/mqtt",
+    "protocol_version": "3.1.1",
+    "client_cert_file": null,
+    "client_key_file": null
   },
   "web": {
     "enabled": true,

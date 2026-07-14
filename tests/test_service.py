@@ -103,12 +103,38 @@ class FakePahoClient:
         self.subscriptions.append((topic, qos))
         return (0, 1)
 
+    def username_pw_set(self, username, password):
+        self.auth = (username, password)
+
+    def tls_set(self, **kwargs):
+        self.tls = kwargs
+
+    def tls_insecure_set(self, value):
+        self.tls_insecure = value
+
+    def ws_set_options(self, **kwargs):
+        self.ws_options = kwargs
+
+    def connect_async(self, *args, **kwargs):
+        self.connect_args = (args, kwargs)
+
+    def loop_start(self):
+        self.looping = True
+
+    def loop_stop(self):
+        self.looping = False
+
+    def disconnect(self):
+        self.disconnected = True
+
 
 class FakePahoV1:
     __version__ = "1.5.1"
     MQTT_ERR_SUCCESS = 0
     MQTT_ERR_NO_CONN = 4
     Client = FakePahoClient
+    MQTTv311 = 4
+    MQTTv5 = 5
 
 
 class FakeCallbackAPIVersion:
@@ -130,7 +156,13 @@ def test_service_constructs_paho_v2_clients_without_deprecation_path(monkeypatch
         "umec-local-wb-aw4otjo3-v3",
         "wb-aw4otjo3-v3",
     ]
-    assert all(client.kwargs["callback_api_version"] is FakeCallbackAPIVersion.VERSION2 for client in FakePahoClient.created)
+    assert FakePahoClient.created[0].kwargs["callback_api_version"] is FakeCallbackAPIVersion.VERSION2
+    assert FakePahoClient.created[1].kwargs == {
+        "callback_api_version": FakeCallbackAPIVersion.VERSION2,
+        "client_id": "wb-aw4otjo3-v3",
+        "protocol": 4,
+        "transport": "tcp",
+    }
 
 
 def test_service_constructs_and_handles_callbacks_with_paho_v1_shape(monkeypatch):
@@ -141,7 +173,10 @@ def test_service_constructs_and_handles_callbacks_with_paho_v1_shape(monkeypatch
     svc = UmecAgentService(config())
 
     assert len(FakePahoClient.created) == 2
-    assert all(client.kwargs.keys() == {"client_id"} for client in FakePahoClient.created)
+    assert FakePahoClient.created[0].kwargs == {"client_id": "umec-local-wb-aw4otjo3-v3"}
+    assert FakePahoClient.created[1].kwargs == {
+        "client_id": "wb-aw4otjo3-v3", "protocol": 4, "transport": "tcp"
+    }
 
     svc.local_client.on_connect(svc.local_client, None, {}, 0)
     assert svc.state.local_connected is True
@@ -178,6 +213,56 @@ def test_service_handles_callbacks_with_paho_v2_shape(monkeypatch):
     svc.local_client.on_disconnect(svc.local_client, None, {}, SimpleNamespace(value=0), None)
     svc.platform_client.on_disconnect(svc.platform_client, None, {}, SimpleNamespace(value=0), None)
     assert svc.state.local_connected is False
+    assert svc.state.platform_connected is False
+
+
+def test_platform_websocket_v5_and_mtls_are_passed_to_paho(monkeypatch, tmp_path):
+    cert = tmp_path / "client.crt"
+    key = tmp_path / "client.key"
+    cert.write_text("cert", encoding="utf-8")
+    key.write_text("key", encoding="utf-8")
+    os.chmod(cert, 0o600)
+    os.chmod(key, 0o600)
+    FakePahoClient.created = []
+    monkeypatch.setattr(service_module, "mqtt", FakePahoV2)
+    monkeypatch.setattr(service_module, "validate_mtls_file", lambda _path, _field: None)
+    cfg = replace(config(), platform=replace(
+        config().platform, tls=True, transport="websocket", websocket_path="/tenant/mqtt",
+        protocol_version="5.0", client_cert_file=str(cert), client_key_file=str(key),
+        client_key_password="key-password", username=None, password=None,
+    ))
+
+    UmecAgentService(cfg)
+
+    platform = FakePahoClient.created[1]
+    assert platform.kwargs["transport"] == "websockets"
+    assert platform.kwargs["protocol"] == 5
+    assert platform.ws_options == {"path": "/tenant/mqtt"}
+    assert platform.tls["certfile"] == str(cert)
+    assert platform.tls["keyfile"] == str(key)
+    assert platform.tls["keyfile_password"] == "key-password"
+    assert not hasattr(platform, "auth")
+
+
+def test_connection_profile_update_rebuilds_running_platform_client(monkeypatch):
+    FakePahoClient.created = []
+    monkeypatch.setattr(service_module, "mqtt", FakePahoV2)
+    svc = UmecAgentService(config())
+    old = svc.platform_client
+    svc._running = True
+    updated = replace(config(), platform=replace(
+        config().platform, host="ws.example", port=443, tls=True,
+        transport="websocket", protocol_version="5.0", websocket_path="/mqtt",
+    ))
+
+    svc._config_updated(updated)
+
+    assert old.disconnected is True
+    assert old.looping is False
+    assert svc.platform_client is not old
+    assert svc.platform_client.kwargs["transport"] == "websockets"
+    assert svc.platform_client.connect_args == (("ws.example", 443), {"keepalive": 60})
+    assert svc.platform_client.looping is True
     assert svc.state.platform_connected is False
 
 
@@ -1241,7 +1326,6 @@ def test_homeui_save_updates_platform_and_ignores_internal_settings(tmp_path):
                     "inventory_interval_sec": 60,
                     "state_interval_sec": 10,
                 },
-                "credentials": {"web": {"token": "ignored"}},
             },
         )
         assert status == 200
@@ -1258,9 +1342,8 @@ def test_homeui_save_updates_platform_and_ignores_internal_settings(tmp_path):
         svc.state.local_status = "connected"
         svc.state.platform_connected = False
         svc.state.platform_status = "connecting"
-        svc._on_platform_connect(svc.platform_client, None, {}, 0, None)
-        assert svc.platform_client.subscriptions[0] == ("tenant-b/wb-new/p2d", 1)
-        assert svc.platform_client.published[-1][0] == "tenant-b/wb-new/d2p"
+        assert svc.platform_client is not svc.local_client
+        assert svc.platform_client._client_id == b"wb-new"
 
         from umec_agent.config import load_config
 

@@ -411,6 +411,10 @@ def extension_config_payload(config: AgentConfig) -> dict[str, Any]:
             "tenant": config.platform.tenant,
             "device_id": config.platform.device_id,
             "tls": config.platform.tls,
+            "transport": config.platform.transport,
+            "websocket_path": config.platform.websocket_path,
+            "protocol_version": config.platform.protocol_version,
+            "mtls_configured": config.platform.mtls_configured,
             "username_configured": bool(config.platform.username),
             "password_configured": bool(config.platform.password),
         },
@@ -436,9 +440,11 @@ def stat_is_socket(mode: int) -> bool:
 
 
 def _ui_config_update(payload: dict[str, Any]) -> dict[str, Any]:
+    credentials = payload.get("credentials")
+    if credentials not in (None, {}):
+        raise ValueError("credentials cannot be changed through HomeUI")
     allowed = {
-        "config": {"host", "port", "tenant", "device_id", "tls"},
-        "credentials": {"username", "password", "remove_username", "remove_password"},
+        "config": {"host", "port", "tenant", "device_id", "tls", "transport", "websocket_path", "protocol_version"},
     }
     sanitized: dict[str, Any] = {}
     for request_key, section_keys in allowed.items():

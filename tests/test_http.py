@@ -127,14 +127,17 @@ def test_socket_api_requires_homeui_context_and_redacts(tmp_path):
         assert set(payload["platform"]) == {
             "host", "port", "tenant", "device_id", "tls",
             "username_configured", "password_configured",
+            "transport", "websocket_path", "protocol_version", "mtls_configured",
         }
         assert payload["platform"]["password_configured"] is True
         assert payload["web"]["access"] == "Through WirenBoard WebUI"
         assert "local_mqtt" not in text
         assert "ca_file" not in text
         assert "insecure_tls" not in text
+        assert "client_cert_file" not in text
+        assert "client_key_file" not in text
         assert "limits" not in text
-        assert "socket" not in text.lower()
+        assert "homeui.sock" not in text.lower()
         assert "token" not in text.lower()
 
         status, payload = request(server, "/status", role="user")
@@ -169,11 +172,6 @@ def test_admin_only_config_and_module_updates(tmp_path):
                     "web": {"enabled": False, "socket_path": "/run/other.sock"},
                     "max_payload_bytes": 1,
                 },
-                "credentials": {
-                    "platform": {"password": ""},
-                    "local_mqtt": {"username": "changed", "password": "changed"},
-                    "web": {"token": "ignored"},
-                },
             },
         )
         assert status == 200
@@ -187,6 +185,14 @@ def test_admin_only_config_and_module_updates(tmp_path):
         assert "web" not in secret_payload
         assert secret_payload["platform"]["password"] == "platform-secret"
         assert secret_payload["local_mqtt"] == {"username": "local-user", "password": "local-secret"}
+
+        status, payload = request(
+            server, "/config", method="PUT",
+            body={"credentials": {"platform": {"password": "browser-secret"}}},
+        )
+        assert status == 400
+        assert payload["error"]["code"] == "invalid_request"
+        assert "browser-secret" not in json.dumps(payload)
 
         status, payload = request(server, "/modules", method="PUT", body={"overrides": {"system": True}})
         assert status == 200

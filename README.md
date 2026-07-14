@@ -16,6 +16,12 @@ routes.
 - Uses JSON-RPC 2.0 over MQTT QoS 1 with retain disabled.
 - Uses verified TLS by default for the platform connection. `insecure_tls`
   exists only for controlled test environments.
+- Supports explicit MQTT 3.1.1 (default) or 5.0 over verified TLS TCP (`mqtts`)
+  or TLS WebSocket (`wss`, default path `/mqtt`). There is no connection-mode
+  fallback or silent protocol downgrade.
+- Supports mTLS on both secure transports using paired root-owned `0600` client
+  certificate/key files. An encrypted key password belongs only in the secret
+  config; username/password authentication is optional when mTLS is configured.
 - Sends PDF-shaped `inventory` with `protocol`, `protocols`, optional `ack`,
   integer UTC `timestamp`, primary `device`, `modules`, and `models`.
 - `DeviceInfo` contains `id`, optional model/version fields, and module
@@ -145,6 +151,36 @@ Important non-secret settings:
 }
 ```
 
+The platform transport profile is configured as follows; omitted fields retain
+the released TCP/TLS/8883 and MQTT 3.1.1 behavior:
+
+```json
+{
+  "platform": {
+    "host": "iot.umec.space",
+    "port": 8883,
+    "tls": true,
+    "transport": "tcp",
+    "websocket_path": "/mqtt",
+    "protocol_version": "3.1.1",
+    "client_cert_file": null,
+    "client_key_file": null
+  }
+}
+```
+
+For WSS set `transport` to `websocket`, use the broker's WSS port, and set its
+absolute path if it differs from `/mqtt`. For mTLS, configure both client file
+paths in public config and optionally `platform.client_key_password` in the
+root-only secret config. The files must be regular non-symlinks, owned by root,
+and inaccessible to group/others. Their paths and contents never appear in
+HomeUI, status, or logs.
+
+Plain TCP and `ws` are not public platform profiles and are never offered by
+HomeUI. The existing low-level `tls: false` setting remains only for an
+explicitly configured trusted development/LAN endpoint. It has no automatic
+fallback and cannot be combined with mTLS, a CA file, or `insecure_tls`.
+
 ### One-run state diagnostics
 
 On a physical WB, add a temporary systemd drop-in containing:
@@ -178,7 +214,9 @@ boundary is Linux service permissions plus HomeUI backend mediation, so the
 socket must remain under `/run` and is not a network API. The operator UI shows
 only "Through WirenBoard WebUI" for access status, never raw socket paths or
 transport limits. Its configuration API exposes only platform host, port,
-tenant, device id, TLS, credential-configured flags, and that access status.
+tenant, device id, secure transport/profile controls, credential-configured
+flags, mTLS configured/not-configured state, and that access status. It never
+accepts secret updates.
 Local broker settings, CA paths, insecure TLS, raw limits, and internal web
 transport remain available only in the agent config and setup workflow.
 The extension initially follows the HomeUI locale (`en*` selects English and
@@ -254,7 +292,7 @@ its matching backend, the operator receives one application artifact and runs
 one install command:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.2.14_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.3.0_all.deb
 ```
 
 APT installs the agent and resolves the HomeUI packages from the configured
@@ -384,7 +422,7 @@ Build a Debian artifact:
 python tools/build_deb.py
 ```
 
-The build script writes `dist/wb-umec-mqtt-v3-agent_0.2.14_all.deb`. The package
+The build script writes `dist/wb-umec-mqtt-v3-agent_0.3.0_all.deb`. The package
 builder synchronizes the Debian version from `pyproject.toml`, uses a
 deterministic `SOURCE_DATE_EPOCH`, omits cache/pyc files, and normalizes file
 modes. It also rejects staged Python packages with missing relative imports.

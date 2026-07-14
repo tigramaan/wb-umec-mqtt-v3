@@ -58,6 +58,13 @@ const messages = {
     tenant: "Tenant",
     threshold: "Threshold",
     tls: "TLS",
+    transport: "Transport",
+    secureTcp: "Secure MQTT TCP",
+    secureWebsocket: "Secure MQTT WebSocket",
+    websocketPath: "WebSocket path",
+    protocolVersion: "MQTT wire version",
+    mtls: "mTLS client authentication",
+    notConfigured: "not configured",
     type: "Type",
     valueAvailable: "Current value available",
     writeFailure: "Write failure",
@@ -122,6 +129,13 @@ const messages = {
     tenant: "Тенант",
     threshold: "Порог",
     tls: "TLS",
+    transport: "Транспорт",
+    secureTcp: "Защищённый MQTT TCP",
+    secureWebsocket: "Защищённый MQTT WebSocket",
+    websocketPath: "Путь WebSocket",
+    protocolVersion: "Версия протокола MQTT",
+    mtls: "Клиентская аутентификация mTLS",
+    notConfigured: "не настроена",
     type: "Тип",
     valueAvailable: "Текущее значение получено",
     writeFailure: "Ошибка записи",
@@ -183,8 +197,9 @@ function mount(root, context) {
       tenant: config.platform.tenant,
       deviceId: config.platform.device_id,
       tls: config.platform.tls,
-      username: "",
-      password: ""
+      transport: config.platform.transport,
+      websocketPath: config.platform.websocket_path,
+      protocolVersion: config.platform.protocol_version,
     };
     render();
   };
@@ -197,9 +212,6 @@ function mount(root, context) {
     readConfigForm(root, state.form);
     render();
     try {
-      const credentials = {};
-      if (state.form.username) credentials.platform = { username: state.form.username };
-      if (state.form.password) credentials.platform = { ...(credentials.platform || {}), password: state.form.password };
       await context.api.put("/config", {
         config: {
           platform: {
@@ -207,10 +219,12 @@ function mount(root, context) {
             port: Number(state.form.platformPort),
             tenant: state.form.tenant,
             device_id: state.form.deviceId,
-            tls: Boolean(state.form.tls)
+            tls: true,
+            transport: state.form.transport,
+            websocket_path: state.form.websocketPath || "/mqtt",
+            protocol_version: state.form.protocolVersion
           }
-        },
-        credentials
+        }
       });
       state.messageKey = "saved";
       await load();
@@ -334,6 +348,9 @@ function mount(root, context) {
           ${field(t("tenant"), state.config.platform.tenant)}
           ${field(t("deviceId"), state.config.platform.device_id)}
           ${field(t("tls"), state.config.platform.tls ? t("yes") : t("no"))}
+          ${field(t("transport"), state.config.platform.transport === "websocket" ? t("secureWebsocket") : t("secureTcp"))}
+          ${field(t("protocolVersion"), state.config.platform.protocol_version)}
+          ${field(t("mtls"), state.config.platform.mtls_configured ? t("configured") : t("notConfigured"))}
           ${field(t("status"), `${state.status.moduleCount || 0}/${state.status.discoveredModuleCount || 0}`)}
         </div>
       </section>
@@ -344,9 +361,9 @@ function mount(root, context) {
           ${input(t("port"), "platformPort", state.form.platformPort, context.isAdmin, "number")}
           ${input(t("tenant"), "tenant", state.form.tenant, context.isAdmin)}
           ${input(t("deviceId"), "deviceId", state.form.deviceId, context.isAdmin)}
-          ${input(t("login"), "username", state.form.username, context.isAdmin, "text", state.config.platform.username_configured ? t("configured") : "")}
-          ${input(t("password"), "password", state.form.password, context.isAdmin, "password", state.config.platform.password_configured ? t("passwordHint") : "")}
-          <label class="umec-check"><input name="tls" type="checkbox" ${state.form.tls ? "checked" : ""} ${context.isAdmin ? "" : "disabled"}><span>${escapeHtml(t("tls"))}</span></label>
+          ${selectInput(t("transport"), "transport", [["tcp", t("secureTcp")], ["websocket", t("secureWebsocket")]], state.form.transport, context.isAdmin)}
+          ${selectInput(t("protocolVersion"), "protocolVersion", [["3.1.1", "3.1.1"], ["5.0", "5.0"]], state.form.protocolVersion, context.isAdmin)}
+          ${state.form.transport === "websocket" ? input(t("websocketPath"), "websocketPath", state.form.websocketPath, context.isAdmin) : ""}
         </div>
         <button type="submit" ${!context.isAdmin || state.saving ? "disabled" : ""}>${escapeHtml(state.saving ? t("loading") : t("save"))}</button>
       </form>
@@ -422,6 +439,7 @@ function mount(root, context) {
     root.querySelector("#umec-config-form").addEventListener("submit", saveConfig);
     root.querySelector("[name=search]").addEventListener("input", (event) => { state.search = event.target.value; render(); });
     root.querySelector("[name=filter]").addEventListener("change", (event) => { state.filter = event.target.value; render(); });
+    root.querySelector("[name=transport]").addEventListener("change", (event) => { readConfigForm(root, state.form); state.form.transport = event.target.value; render(); });
     for (const button of root.querySelectorAll("[data-module-id]")) {
       button.addEventListener("click", () => toggleModule(button.dataset.moduleId, button.dataset.published === "true"));
     }
@@ -462,10 +480,9 @@ function mount(root, context) {
 function readConfigForm(root, target) {
   const form = root.querySelector("#umec-config-form");
   if (!form) return;
-  for (const key of ["platformHost", "platformPort", "tenant", "deviceId", "username", "password"]) {
-    target[key] = form.elements[key].value;
+  for (const key of ["platformHost", "platformPort", "tenant", "deviceId", "transport", "protocolVersion", "websocketPath"]) {
+    if (form.elements[key]) target[key] = form.elements[key].value;
   }
-  target.tls = form.elements.tls.checked;
 }
 
 function readControlForm(root, controls) {
@@ -488,6 +505,10 @@ function field(label, value) {
 
 function input(label, name, value, enabled, type = "text", placeholder = "") {
   return `<label><span>${escapeHtml(label)}</span><input name="${name}" type="${type}" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" ${enabled ? "" : "disabled"}></label>`;
+}
+
+function selectInput(label, name, choices, current, enabled) {
+  return `<label><span>${escapeHtml(label)}</span><select name="${name}" ${enabled ? "" : "disabled"}>${choices.map(([value, text]) => option(value, text, current)).join("")}</select></label>`;
 }
 
 function option(value, label, current) {

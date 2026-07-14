@@ -32,12 +32,15 @@ PUBLIC_TOP_LEVEL = {
 }
 PUBLIC_SECTION_KEYS = {
     "local_mqtt": {"host", "port"},
-    "platform": {"host", "port", "tenant", "device_id", "tls", "ca_file", "insecure_tls"},
+    "platform": {
+        "host", "port", "tenant", "device_id", "tls", "ca_file", "insecure_tls",
+        "transport", "websocket_path", "protocol_version", "client_cert_file", "client_key_file",
+    },
     "web": {"enabled", "socket_path"},
 }
 CREDENTIAL_SECTIONS = {
     "local_mqtt": {"username", "password"},
-    "platform": {"username", "password"},
+    "platform": {"username", "password", "client_key_password"},
 }
 
 

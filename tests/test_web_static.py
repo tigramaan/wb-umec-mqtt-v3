@@ -34,8 +34,8 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert "Authorization" not in js
     assert "token" not in js.lower()
     assert "8088" not in js
-    assert "socket_path" not in js
-    assert "socketPath" not in js
+    assert '"socket_path"' not in js
+    assert 'name="socketPath"' not in js
     assert "bind_host" not in js
     assert "bindHost" not in js
     assert "bearer" not in js.lower()
