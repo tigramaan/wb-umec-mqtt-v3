@@ -7,6 +7,8 @@
   },
   "entry": "/extensions/umec-mqtt-v3/help.js",
   "socket": "/run/wb-umec-mqtt-v3-agent/homeui.sock",
-  "api": [],
+  "api": [
+    { "method": "GET", "path": "/status" }
+  ],
   "minimum_write_role": "admin"
 }

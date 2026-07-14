@@ -26,7 +26,7 @@ v3.
 3. Установить пакет:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.3.3_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.3.4_all.deb
 ```
 
 4. Задать данные подключения:
@@ -338,7 +338,7 @@ python tools/build_deb.py
 Build artifact:
 
 ```text
-dist/wb-umec-mqtt-v3-agent_0.3.3_all.deb
+dist/wb-umec-mqtt-v3-agent_0.3.4_all.deb
 ```
 
 Package builder:

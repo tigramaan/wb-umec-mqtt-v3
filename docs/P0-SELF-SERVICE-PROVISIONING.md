@@ -2,7 +2,7 @@
 
 ## Gap
 
-Release 0.3.3 requires an authorized platform administrator to provision a
+Release 0.3.4 requires an authorized platform administrator to provision a
 controller and securely deliver its connection profile. Activation by a
 one-time code or QR and automatic platform credential issuance are not
 implemented. HomeUI must not imply otherwise.

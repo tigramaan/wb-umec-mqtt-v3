@@ -9,6 +9,12 @@ HELP_MANIFEST = Path("packaging/root/usr/share/wb-mqtt-homeui/extensions.d/umec-
 HELP_ENTRY = Path("packaging/root/usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/help.js")
 
 
+def _validate_trusted_manifest(manifest):
+    api = manifest.get("api")
+    if not isinstance(api, list) or not api:
+        raise ValueError("api must be a non-empty list")
+
+
 def test_homeui_extension_manifest_contract():
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     assert manifest["id"] == "umec-mqtt-v3"
@@ -29,15 +35,28 @@ def test_homeui_extension_manifest_contract():
 
 def test_homeui_help_extension_manifest_contract():
     manifest = json.loads(HELP_MANIFEST.read_text(encoding="utf-8"))
+    _validate_trusted_manifest(manifest)
     assert manifest == {
         "id": "umec-mqtt-v3-help",
         "route": "integrations/umec-mqtt-v3-help",
         "title": {"ru": "UMEC MQTT v3: Помощь", "en": "UMEC MQTT v3: Help"},
         "entry": "/extensions/umec-mqtt-v3/help.js",
         "socket": "/run/wb-umec-mqtt-v3-agent/homeui.sock",
-        "api": [],
+        "api": [{"method": "GET", "path": "/status"}],
         "minimum_write_role": "admin",
     }
+
+
+def test_homeui_help_extension_manifest_rejects_empty_api():
+    manifest = json.loads(HELP_MANIFEST.read_text(encoding="utf-8"))
+    manifest["api"] = []
+
+    try:
+        _validate_trusted_manifest(manifest)
+    except ValueError as error:
+        assert str(error) == "api must be a non-empty list"
+    else:
+        raise AssertionError("empty api unexpectedly accepted")
 
 
 def test_extension_bundle_i18n_payload_and_no_legacy_terms():

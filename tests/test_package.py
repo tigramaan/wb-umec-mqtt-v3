@@ -438,6 +438,7 @@ def test_debian_package_excludes_removed_control_surface(tmp_path):
     assert '"route": "integrations/umec-mqtt-v3"' in manifest
     assert '"route": "integrations/umec-mqtt-v3-help"' in help_manifest
     assert '"entry": "/extensions/umec-mqtt-v3/help.js"' in help_manifest
+    assert '"method": "GET", "path": "/status"' in help_manifest
     assert '"/run/wb-umec-mqtt-v3-agent/homeui.sock"' in manifest
     assert '"minimum_write_role": "admin"' in manifest
     lowered_control = control_text.lower()
