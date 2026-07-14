@@ -249,6 +249,13 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
         members["data.tar.gz"],
         "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js",
     )
+    help_text = _control_member_text(
+        members["data.tar.gz"],
+        "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/help.js",
+    )
+    assert "What this page cannot do yet" in help_text
+    assert "Чего эта страница пока не умеет" in help_text
+    assert "materialize:device-identities" in help_text
     assert "local_mqtt" not in entry_text
     assert "localHost" not in entry_text
     assert "localPort" not in entry_text

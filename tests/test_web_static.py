@@ -77,9 +77,31 @@ def test_help_bundle_has_localized_guide_and_safe_back_navigation():
     ru = set(re.findall(r"\n    ([a-zA-Z][a-zA-Z0-9]*):", js.split("  ru: {", 1)[1].split("\n  }", 1)[0]))
     assert en == ru
     assert 'String(context.i18n.language || "").toLowerCase().startsWith("en") ? "en" : "ru"' in js
-    assert "setupStepCredentialsText" in js
-    assert "fieldGuideCredentials" in js
-    assert "troubleshootingNetwork" in js
+    for marker in (
+        "Platform administrator",
+        "Controller operator",
+        "Администратор платформы",
+        "Оператор контроллера",
+        "physical WirenBoard identity",
+        "физическую идентичность WirenBoard",
+        "platform-issued v3 logical device ID",
+        "выданный платформой логический v3 device ID",
+        "materialize:device-identities",
+        "wirenboard-wifi-publisher-runbook.md",
+        "wb-umec-mqtt-v3-agent-setup",
+        "--password-stdin",
+        "root-only 0600",
+        "What this page cannot do yet",
+        "Чего эта страница пока не умеет",
+        "P0-SELF-SERVICE-PROVISIONING.md",
+        "troubleConnection",
+        "troubleAuth",
+        "troubleInventory",
+        "troubleTree",
+        "troubleStale",
+    ):
+        assert marker in js
+    assert "<ol>" in js
     assert 'href="#/integrations/umec-mqtt-v3"' in js
     assert "context.api" not in js
     assert "window.location" not in js
@@ -87,7 +109,27 @@ def test_help_bundle_has_localized_guide_and_safe_back_navigation():
     assert "bearer" not in js.lower()
     assert "export default UmecHelpPage" in js
     assert "overflow-wrap:anywhere" in js
-    assert "@media(max-width:520px)" in js
+    assert "@media(max-width:620px)" in js
+
+
+def test_help_bundle_rejects_misleading_self_service_and_identity_claims():
+    js = HELP_ENTRY.read_text(encoding="utf-8")
+
+    for forbidden in (
+        "integration card",
+        "карточки интеграции",
+        "object or gateway card",
+        "project integration settings",
+        "Use a unique ID from",
+        "Используйте уникальный ID",
+    ):
+        assert forbidden not in js
+    assert "does not implement self-service activation from a code or QR" in js
+    assert "не реализованы self-service activation по коду или QR" in js
+    assert "cannot issue platform credentials automatically" in js
+    assert "автоматическая выдача platform credentials" in js
+    assert "This is tooling, not a Manager screen" in js
+    assert "Это tooling, а не экран Manager" in js
 
 
 def test_extension_language_control_follows_homeui_and_switches_locally_for_all_roles():

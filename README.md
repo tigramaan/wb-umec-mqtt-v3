@@ -33,10 +33,11 @@ apt install ./wb-umec-mqtt-v3-agent_0.3.3_all.deb
 
 ```bash
 wb-umec-mqtt-v3-agent-setup \
-  --host iot.umec.space \
-  --tenant tenant-a \
-  --device-id wb-controller-v3 \
-  --username mqtt-user \
+  --host <profile-host> \
+  --port <profile-port> \
+  --tenant <profile-tenant> \
+  --device-id <platform-issued-v3-logical-device-id> \
+  --username <profile-mqtt-login> \
   --password-stdin
 ```
 
@@ -66,21 +67,20 @@ HomeUI используется для публичных, не секретны
 
 | Поле | Что писать | Где взять |
 | --- | --- | --- |
-| `Хост` | MQTT broker host UMEC platform | Карточка интеграции проекта в UMEC |
-| `Порт` | Порт broker, обычно `8883` для TLS TCP | Карточка интеграции проекта |
-| `Тенант` | MQTT namespace проекта | Карточка интеграции проекта |
-| `Устройство` | Стабильный ID контроллера | Карточка объекта, шлюза или интеграции |
-| `Транспорт` | `Защищенный MQTT TCP` или `Защищенный MQTT WebSocket` | Карточка интеграции; WebSocket выбирать только если выдан WSS endpoint |
-| `Версия протокола MQTT` | `3.1.1` по умолчанию, `5.0` только если broker требует это явно | Требование интеграции |
-| `Путь WebSocket` | Обычно `/mqtt`; нужен только для WebSocket transport | WSS endpoint в карточке интеграции |
+| `Хост` | MQTT broker host | Выданный platform connection profile |
+| `Порт` | Порт защищенного endpoint | Выданный platform connection profile |
+| `Тенант` | MQTT namespace | Выданный platform connection profile |
+| `Устройство` | Выданный платформой логический UMEC MQTT v3 device ID | Выданный platform connection profile; не придумывать на контроллере |
+| `Транспорт` | `Защищенный MQTT TCP` или `Защищенный MQTT WebSocket` | Только выбранный в профиле transport, без перебора вариантов |
+| `Версия протокола MQTT` | Версия, указанная для endpoint | Выданный platform connection profile |
+| `Путь WebSocket` | Путь из WSS endpoint; для TLS/TCP не используется | Выданный profile, только для WSS |
 
 ### В CLI или root-only config
 
 Секреты не редактируются через HomeUI. Это сделано намеренно, чтобы не
 показывать их пользователям WebUI и не писать в browser/session logs.
 
-Через `wb-umec-mqtt-v3-agent-setup` или
-`/etc/umec/wb-umec-mqtt-v3-agent.secret.json` задаются:
+От root через `wb-umec-mqtt-v3-agent-setup` задаются:
 
 - MQTT username;
 - MQTT password;
@@ -94,14 +94,26 @@ HomeUI используется для публичных, не секретны
 Файлы mTLS должны быть обычными файлами, без symlink, owned by root и без
 доступа для group/others.
 
+Setup получает пароль через `--password-stdin` либо через скрытый интерактивный
+prompt и записывает secret store с mode `0600`. Не редактируйте generation-файлы
+хранилища вручную.
+
 ## Откуда брать данные
 
-Данные для подключения выдает сторона UMEC platform:
+Контроллер сообщает физическую WB identity, например hostname или hardware
+serial. Платформа связывает эту identity с tenant и выдает отдельный логический
+UMEC MQTT v3 device ID. Оператор контроллера не придумывает этот ID.
 
-- project integration card;
-- MQTT connector credentials;
-- карточка объекта или gateway;
-- карточка controller/device в inventory.
+Авторизованный администратор платформы выполняет существующий operator-run flow
+по `/opt/repos/iot/docs/wirenboard-wifi-publisher-runbook.md` и использует
+`npm run materialize:device-identities -- --manifest <approved-manifest>` для
+подготовки уникального MQTT principal и точного per-device ACL. Это не экран
+OpenRemote Manager. После подтверждения provisioned root Hub asset администратор
+передает один connection profile: host, secure transport/port/path, tenant,
+выданный v3 logical device ID, MQTT login и secret.
+
+Self-service activation по коду/QR и автоматическая выдача credentials в этом
+релизе не реализованы. P0 follow-up: `docs/P0-SELF-SERVICE-PROVISIONING.md`.
 
 На контроллере данные сверяются с локальным состоянием:
 
