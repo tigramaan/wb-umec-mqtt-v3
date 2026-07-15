@@ -157,6 +157,35 @@ def test_provisioning_status_derives_connected_existing_profile(tmp_path):
         server.stop()
 
 
+def test_reset_local_identity_removes_platform_credentials_and_profile(tmp_path):
+    provisioning = FakeProvisioning()
+    updated = []
+    server = start_server(tmp_path, provisioning, platform_connected=True)
+    server.config_updated = updated.append
+    try:
+        status, payload = request(server, "/provisioning-reset", method="POST", body={})
+        assert status == 202
+        assert payload["state"] == "unconfigured"
+        assert provisioning.calls == [("reset", None)]
+        assert updated
+        status, payload = request(server, "/config")
+        assert status == 200
+        assert payload["platform"]["username_configured"] is False
+        assert payload["platform"]["password_configured"] is False
+        assert payload["platform"]["mtls_configured"] is False
+        status, payload = request(server, "/provisioning-status")
+        assert status == 200
+        assert payload["state"] == "unconfigured"
+        public_payload, secret_payload = load_config_pair(tmp_path / "config.json", tmp_path / "secret.json")
+        assert public_payload["platform"]["provisioned"] is False
+        assert public_payload["platform"]["assigned_d2p_topic"] is None
+        assert public_payload["platform"]["assigned_p2d_topic"] is None
+        assert secret_payload["platform"]["username"] is None
+        assert secret_payload["platform"]["password"] is None
+    finally:
+        server.stop()
+
+
 def test_socket_api_requires_homeui_context_and_redacts(tmp_path):
     server = start_server(tmp_path)
     try:

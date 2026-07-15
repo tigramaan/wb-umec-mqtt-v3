@@ -211,7 +211,7 @@ class UmecHomeUiSocketServer:
                         if provisioning_actions[path] == "reset":
                             payload = self._json_body()
                             if payload: raise ValueError("reset request must be empty")
-                            result = outer.provisioning.reset()
+                            result = outer.reset_local_identity()
                         else:
                             payload = self._json_body()
                             if set(payload) != {"origin"}: raise ValueError("request must contain only origin")
@@ -310,6 +310,44 @@ class UmecHomeUiSocketServer:
             if self.config_updated is not None:
                 self.config_updated(result.config)
             return {"restartRequired": result.restart_required, "config": result.config}
+
+    def reset_local_identity(self) -> dict[str, Any]:
+        result = self.provisioning.reset() if self.provisioning else {
+            "state": "unconfigured",
+            "errorCode": None,
+            "userCode": None,
+            "verificationUriComplete": None,
+            "activationUrl": None,
+            "expiresAt": None,
+        }
+        with self._lock:
+            update = apply_config_update(
+                current=self.config,
+                payload={
+                    "config": {
+                        "platform": {
+                            "assigned_d2p_topic": None,
+                            "assigned_p2d_topic": None,
+                            "client_cert_file": None,
+                            "client_key_file": None,
+                            "provisioned": False,
+                        }
+                    },
+                    "credentials": {
+                        "platform": {
+                            "remove_username": True,
+                            "remove_password": True,
+                            "remove_client_key_password": True,
+                        }
+                    },
+                },
+                config_path=self.config_path,
+                secret_path=self.secret_path,
+            )
+            self.config = update.config
+            if self.config_updated is not None:
+                self.config_updated(update.config)
+        return result
 
     def update_modules(self, payload: dict[str, Any]) -> AgentConfig:
         overrides = payload.get("overrides")
