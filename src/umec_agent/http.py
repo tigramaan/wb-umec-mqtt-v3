@@ -115,7 +115,7 @@ class UmecHomeUiSocketServer:
                 if path == "/status":
                     self._send_json(HTTPStatus.OK, outer.extension_status(), no_store=True)
                     return
-                if path == "/provisioning/status":
+                if path in {"/provisioning/status", "/provisioning-status"}:
                     payload = outer.provisioning.public_status() if outer.provisioning else {"state": "manual_configured"}
                     self._send_json(HTTPStatus.OK, payload, no_store=True)
                     return
@@ -178,7 +178,15 @@ class UmecHomeUiSocketServer:
                 role = self._verified_role()
                 if role is None:
                     return
-                if path in {"/provisioning/start", "/provisioning/reset", "/provisioning/retry"}:
+                provisioning_actions = {
+                    "/provisioning/start": "start",
+                    "/provisioning-start": "start",
+                    "/provisioning/retry": "retry",
+                    "/provisioning-retry": "retry",
+                    "/provisioning/reset": "reset",
+                    "/provisioning-reset": "reset",
+                }
+                if path in provisioning_actions:
                     if role != "admin":
                         self._send_error(HTTPStatus.FORBIDDEN, "forbidden", "Admin role is required")
                         return
@@ -186,7 +194,7 @@ class UmecHomeUiSocketServer:
                         self._send_error(HTTPStatus.CONFLICT, "provisioning_unavailable", "Provisioning is unavailable")
                         return
                     try:
-                        if path == "/provisioning/reset":
+                        if provisioning_actions[path] == "reset":
                             payload = self._json_body()
                             if payload: raise ValueError("reset request must be empty")
                             result = outer.provisioning.reset()

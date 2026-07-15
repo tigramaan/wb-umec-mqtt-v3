@@ -23,7 +23,7 @@ def config(socket_path):
     )
 
 
-def start_server(tmp_path):
+def start_server(tmp_path, provisioning=None):
     socket_path = Path("/run/user") / str(os.getuid()) / f"wb-umec-mqtt-v3-test-{os.getpid()}-{tmp_path.name}" / "homeui.sock"
     holder = {}
 
@@ -60,10 +60,44 @@ def start_server(tmp_path):
         },
         modules_provider=lambda: [{"stableId": "wb-msw-v4_137", "published": True, "type": "physical"}],
         controls_provider=controls_provider,
+        provisioning=provisioning,
     )
     holder["server"] = server
     server.start()
     return server
+
+
+class FakeProvisioning:
+    def __init__(self):
+        self.calls = []
+
+    def public_status(self):
+        return {"state": "unconfigured"}
+
+    def start(self, origin):
+        self.calls.append(("start", origin))
+        return {"state": "authorizing"}
+
+    def reset(self):
+        self.calls.append(("reset", None))
+        return {"state": "unconfigured"}
+
+
+def test_provisioning_old_and_flat_aliases_have_the_same_contract(tmp_path):
+    provisioning = FakeProvisioning()
+    server = start_server(tmp_path, provisioning)
+    try:
+        for path in ("/provisioning/status", "/provisioning-status"):
+            assert request(server, path) == (200, {"state": "unconfigured"})
+        for path in ("/provisioning/start", "/provisioning-start", "/provisioning/retry", "/provisioning-retry"):
+            status, payload = request(server, path, method="POST", body={"origin": "https://iot.example"})
+            assert status == 202
+            assert payload == {"state": "authorizing"}
+        for path in ("/provisioning/reset", "/provisioning-reset"):
+            assert request(server, path, method="POST", body={})[0] == 202
+        assert len(provisioning.calls) == 6
+    finally:
+        server.stop()
 
 
 def request(

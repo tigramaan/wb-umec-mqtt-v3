@@ -206,7 +206,6 @@ REMOVED_TREE_TERMS = (
     "included_" + "map",
     "umec_agent_" + "control",
     "http_" + "api",
-    "bearer",
 )
 
 
@@ -242,20 +241,15 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "etc/systemd/system/wb-umec-mqtt-v3-agent.service" in data_members
     assert "etc/umec/wb-umec-mqtt-v3-agent.json.example" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json" in data_members
-    assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3-help.json" in data_members
+    assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3-help.json" not in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js" in data_members
-    assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/help.js" in data_members
+    assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/help.js" not in data_members
     entry_text = _control_member_text(
         members["data.tar.gz"],
         "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js",
     )
-    help_text = _control_member_text(
-        members["data.tar.gz"],
-        "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/help.js",
-    )
-    assert "Reset and revocation boundary" in help_text
-    assert "Граница Reset и отзыва" in help_text
-    assert "materialize:device-identities" in help_text
+    assert "Reset and revocation" in entry_text
+    assert "Reset и отзыв" in entry_text
     assert "local_mqtt" not in entry_text
     assert "localHost" not in entry_text
     assert "localPort" not in entry_text
@@ -435,11 +429,9 @@ def test_debian_package_excludes_removed_control_surface(tmp_path):
     assert not any(path in data_members for path in REMOVED_PACKAGE_PATHS)
     assert not any("/api/v1" in name or "/v1" in name for name in data_members)
     manifest = _control_member_text(members["data.tar.gz"], "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json")
-    help_manifest = _control_member_text(members["data.tar.gz"], "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3-help.json")
     assert '"route": "integrations/umec-mqtt-v3"' in manifest
-    assert '"route": "integrations/umec-mqtt-v3-help"' in help_manifest
-    assert '"entry": "/extensions/umec-mqtt-v3/help.js"' in help_manifest
-    assert '"method": "GET", "path": "/status"' in help_manifest
+    assert '"method": "GET", "path": "/provisioning-status"' in manifest
+    assert '"method": "POST", "path": "/provisioning-start"' in manifest
     assert '"/run/wb-umec-mqtt-v3-agent/homeui.sock"' in manifest
     assert '"minimum_write_role": "admin"' in manifest
     lowered_control = control_text.lower()

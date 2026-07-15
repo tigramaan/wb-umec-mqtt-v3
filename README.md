@@ -10,8 +10,7 @@ v3.
 - setup CLI: `wb-umec-mqtt-v3-agent-setup`;
 - доверенное расширение Wiren Board HomeUI:
   `integrations/umec-mqtt-v3`;
-- отдельную страницу помощи HomeUI:
-  `integrations/umec-mqtt-v3-help`;
+- встроенный раздел помощи в основной интеграции;
 - Unix socket для HomeUI proxy:
   `/run/wb-umec-mqtt-v3-agent/homeui.sock`.
 
@@ -26,7 +25,7 @@ v3.
 3. Установить единственный пакет агента:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.4.0_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.4.1_all.deb
 ```
 
 4. Открыть `Интеграции → UMEC MQTT v3`, ввести только HTTPS-адрес платформы,
@@ -48,10 +47,7 @@ journalctl -u wb-umec-mqtt-v3-agent --since "10 min ago" --no-pager
 integrations/umec-mqtt-v3
 ```
 
-Длинная инструкция вынесена в отдельный пункт интеграций
-`UMEC MQTT v3: Помощь` (`UMEC MQTT v3: Help`). На основной странице настроек
-к ней ведет компактная кнопка `Помощь` / `Help`; со страницы помощи можно
-вернуться к настройкам без выхода из HomeUI.
+Инструкция доступна во вкладке `Помощь` / `Help` внутри основной интеграции.
 
 ## Диагностика и миграция
 
@@ -336,7 +332,7 @@ python tools/build_deb.py
 Build artifact:
 
 ```text
-dist/wb-umec-mqtt-v3-agent_0.3.4_all.deb
+dist/wb-umec-mqtt-v3-agent_0.4.1_all.deb
 ```
 
 Package builder:
@@ -355,8 +351,7 @@ Package builder:
 2. `python -m compileall -q src tests tools`;
 3. `python tools/build_deb.py`;
 4. установка `.deb` на test controller;
-5. проверка HomeUI routes `integrations/umec-mqtt-v3` и
-   `integrations/umec-mqtt-v3-help`;
+5. проверка HomeUI route `integrations/umec-mqtt-v3`, включая встроенную помощь;
 6. проверка MQTT connection и inventory/state в UMEC platform;
 7. проверка rollback command.
 

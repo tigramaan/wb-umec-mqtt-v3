@@ -71,7 +71,14 @@ const messages = {
     writeFailure: "Write failure",
     yes: "yes"
     ,platformOrigin: "HTTPS platform address", continue: "Continue", activate: "Open activation page",
-    activationCode: "Activation code", resetLocal: "Reset local identity", provisioning: "Device activation"
+    activationCode: "Activation code", resetLocal: "Reset local identity", provisioning: "Device activation",
+    mainTab: "Connection and devices", helpTab: "Help", helpTitle: "Connect this controller to UMEC MQTT v3",
+    helpIntro: "Enter one HTTPS platform address, approve the displayed Device Authorization code, and the controller securely obtains its own MQTT identity.",
+    helpIdentityTitle: "Controller and platform identity", helpIdentity: "The controller reports its physical WirenBoard identity. The platform binds it and issues the logical UMEC MQTT v3 device ID; do not invent that ID in HomeUI.",
+    helpOperatorTitle: "Controller operator", helpOperator: "Install the approved package, open this integration, complete device activation, select physical devices and their controls, then confirm that local and platform MQTT are connected.",
+    helpAdminTitle: "Platform administrator", helpAdmin: "Bind the reported controller identity to the intended tenant, issue a unique MQTT identity with exact per-device permissions, and verify the root Hub asset, child assets, current state, and history.",
+    helpResetTitle: "Reset and revocation", helpReset: "Local reset removes only the controller identity and pending state. The platform administrator must revoke the issued identity separately.",
+    provisioningUnavailable: "Device activation status is temporarily unavailable. Manual connection settings and devices remain available."
   },
   ru: {
     access: "Через WirenBoard WebUI",
@@ -145,7 +152,14 @@ const messages = {
     writeFailure: "Ошибка записи",
     yes: "да"
     ,platformOrigin: "HTTPS-адрес платформы", continue: "Продолжить", activate: "Открыть страницу активации",
-    activationCode: "Код активации", resetLocal: "Удалить локальную identity", provisioning: "Активация устройства"
+    activationCode: "Код активации", resetLocal: "Удалить локальную identity", provisioning: "Активация устройства",
+    mainTab: "Подключение и устройства", helpTab: "Помощь", helpTitle: "Подключение контроллера к UMEC MQTT v3",
+    helpIntro: "Введите один HTTPS-адрес платформы и подтвердите показанный Device Authorization код: контроллер безопасно получит собственную MQTT identity.",
+    helpIdentityTitle: "Идентичность контроллера и платформы", helpIdentity: "Контроллер сообщает физическую идентичность WirenBoard. Платформа связывает её и выдаёт логический UMEC MQTT v3 device ID; не придумывайте этот ID в HomeUI.",
+    helpOperatorTitle: "Оператор контроллера", helpOperator: "Установите утверждённый пакет, откройте эту интеграцию, выполните активацию, выберите физические устройства и каналы, затем проверьте подключение local и platform MQTT.",
+    helpAdminTitle: "Администратор платформы", helpAdmin: "Привяжите identity контроллера к нужному tenant, выдайте уникальную MQTT identity с точными правами устройства и проверьте root Hub asset, дочерние assets, текущее состояние и историю.",
+    helpResetTitle: "Reset и отзыв", helpReset: "Локальный reset удаляет только identity контроллера и pending state. Выданную identity отдельно отзывает администратор платформы.",
+    provisioningUnavailable: "Статус активации временно недоступен. Ручные настройки подключения и устройства остаются доступны."
   }
 };
 
@@ -182,24 +196,31 @@ function mount(root, context) {
     saving: false,
     loadingControls: false,
     messageKey: "",
-    language: initialLanguage
-    ,provisioning: null
+    language: initialLanguage,
+    provisioning: null,
+    provisioningUnavailable: false,
+    activeTab: "main"
   };
   const t = (key) => messages[state.language][key] || messages.en[key] || key;
 
   root.innerHTML = `<style>${styles}</style><div class="umec-page"><p role="status">${escapeHtml(t("loading"))}</p></div>`;
 
   const load = async () => {
-    const [status, config, modules, provisioning] = await Promise.all([
+    const [status, config, modules] = await Promise.all([
       context.api.get("/status"),
       context.api.get("/config"),
-      context.api.get("/modules"),
-      context.api.get("/provisioning/status")
+      context.api.get("/modules")
     ]);
     state.status = status;
     state.config = config;
     state.modules = Array.isArray(modules.modules) ? modules.modules : [];
-    state.provisioning = provisioning;
+    try {
+      state.provisioning = await context.api.get("/provisioning-status");
+      state.provisioningUnavailable = false;
+    } catch (_error) {
+      state.provisioning = null;
+      state.provisioningUnavailable = true;
+    }
     state.form = {
       platformHost: config.platform.host,
       platformPort: config.platform.port,
@@ -330,10 +351,10 @@ function mount(root, context) {
   const render = () => {
     if (!state.status || !state.config) return;
     const page = root.querySelector(".umec-page");
-    page.innerHTML = state.selectedDevice ? renderControlView() : renderDeviceView();
+    page.innerHTML = state.selectedDevice ? renderControlView() : (state.activeTab === "help" ? renderHelpView() : renderDeviceView());
     bindCommonHandlers();
     if (state.selectedDevice) bindControlHandlers();
-    else bindDeviceHandlers();
+    else if (state.activeTab === "main") bindDeviceHandlers();
   };
 
   const languageControl = () => `<div class="umec-language" role="group" aria-label="${escapeHtml(t("language"))}">
@@ -342,16 +363,29 @@ function mount(root, context) {
     <button type="button" data-language="en" aria-pressed="${state.language === "en"}" class="${state.language === "en" ? "umec-language-active" : ""}">EN</button>
   </div>`;
 
+  const tabs = () => `<nav class="umec-tabs" aria-label="UMEC MQTT v3">
+    <button type="button" data-tab="main" class="${state.activeTab === "main" ? "umec-tab-active" : "umec-secondary"}">${escapeHtml(t("mainTab"))}</button>
+    <button type="button" data-tab="help" class="${state.activeTab === "help" ? "umec-tab-active" : "umec-secondary"}">${escapeHtml(t("helpTab"))}</button>
+  </nav>`;
+
+  const renderHelpView = () => `<section class="umec-section">
+    <div class="umec-heading"><h2>UMEC MQTT v3</h2>${languageControl()}</div>${tabs()}
+    <div class="umec-help-panel"><h3>${escapeHtml(t("helpTitle"))}</h3><p>${escapeHtml(t("helpIntro"))}</p>
+      <h3>${escapeHtml(t("helpIdentityTitle"))}</h3><p>${escapeHtml(t("helpIdentity"))}</p>
+      <h3>${escapeHtml(t("helpOperatorTitle"))}</h3><p>${escapeHtml(t("helpOperator"))}</p>
+      <h3>${escapeHtml(t("helpAdminTitle"))}</h3><p>${escapeHtml(t("helpAdmin"))}</p>
+      <aside><h3>${escapeHtml(t("helpResetTitle"))}</h3><p>${escapeHtml(t("helpReset"))}</p></aside>
+    </div>
+  </section>`;
+
   const renderDeviceView = () => {
-    if (state.provisioning && !["connected", "manual_configured"].includes(state.provisioning.state)) {
-      const p = state.provisioning;
-      return `<section class="umec-section"><div class="umec-heading"><h2>${escapeHtml(t("provisioning"))}</h2>${languageControl()}</div>
+    const p = state.provisioning;
+    const provisioningPanel = p && !["connected", "manual_configured"].includes(p.state) ? `<section class="umec-section"><h3>${escapeHtml(t("provisioning"))}</h3>
         <p role="status">${escapeHtml(p.errorCode || p.state)}</p>
         ${p.userCode ? `<div class="umec-grid">${field(t("activationCode"), p.userCode)}</div><a class="umec-button" target="_blank" rel="noopener noreferrer" href="${escapeHtml(p.verificationUriComplete)}">${escapeHtml(t("activate"))}</a>` : ""}
         ${p.state === "unconfigured" ? `<form id="umec-provisioning-form"><label>${escapeHtml(t("platformOrigin"))}<input name="origin" type="url" required placeholder="https://iot.example"></label><button ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t("continue"))}</button></form>` : ""}
         <button type="button" data-reset-provisioning ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t("resetLocal"))}</button>
-      </section>`;
-    }
+      </section>` : (state.provisioningUnavailable ? `<p class="umec-readonly" role="status">${escapeHtml(t("provisioningUnavailable"))}</p>` : "");
     const visible = state.modules.filter((item) => {
       const needle = state.search.trim().toLowerCase();
       if (state.filter !== "all" && item.type !== state.filter) return false;
@@ -359,7 +393,7 @@ function mount(root, context) {
     });
     return `
       <section class="umec-section">
-        <div class="umec-heading"><div><h2>UMEC MQTT v3</h2><a class="umec-help-link" href="#/integrations/umec-mqtt-v3-help">${escapeHtml(t("help"))}</a></div>${languageControl()}</div>
+        <div class="umec-heading"><h2>UMEC MQTT v3</h2>${languageControl()}</div>${tabs()}
         <div class="umec-grid">
           ${field(t("access"), t("access"))}
           ${field(t("mqtt"), `${translatedStatus(state.status.localMqttStatus, t)} / ${translatedStatus(state.status.platformMqttStatus, t)}`)}
@@ -372,6 +406,7 @@ function mount(root, context) {
           ${field(t("status"), `${state.status.moduleCount || 0}/${state.status.discoveredModuleCount || 0}`)}
         </div>
       </section>
+      ${provisioningPanel}
       <form class="umec-section" id="umec-config-form">
         <h3>${escapeHtml(t("connection"))}</h3>
         <div class="umec-form-grid">
@@ -451,20 +486,19 @@ function mount(root, context) {
         render();
       });
     }
+    for (const button of root.querySelectorAll("[data-tab]")) {
+      button.addEventListener("click", () => { state.activeTab = button.dataset.tab; render(); });
+    }
   };
 
   const bindDeviceHandlers = () => {
     const provisionForm = root.querySelector("#umec-provisioning-form");
     if (provisionForm) {
-      provisionForm.addEventListener("submit", async (event) => { event.preventDefault(); await context.api.post("/provisioning/start", {origin: provisionForm.elements.origin.value}); await load(); });
-      const reset = root.querySelector("[data-reset-provisioning]");
-      if (reset) reset.addEventListener("click", async () => { await context.api.post("/provisioning/reset", {}); await load(); });
-      return;
+      provisionForm.addEventListener("submit", async (event) => { event.preventDefault(); await context.api.post("/provisioning-start", {origin: provisionForm.elements.origin.value}); await load(); });
     }
     const provisioningReset = root.querySelector("[data-reset-provisioning]");
     if (provisioningReset) {
-      provisioningReset.addEventListener("click", async () => { await context.api.post("/provisioning/reset", {}); await load(); });
-      return;
+      provisioningReset.addEventListener("click", async () => { await context.api.post("/provisioning-reset", {}); await load(); });
     }
     root.querySelector("#umec-config-form").addEventListener("submit", saveConfig);
     root.querySelector("[name=search]").addEventListener("input", (event) => { state.search = event.target.value; render(); });
@@ -612,7 +646,7 @@ const styles = `
 .umec-page button{min-height:36px;border:1px solid var(--primary-color,#2f80ed);border-radius:6px;background:var(--primary-color,#2f80ed);color:#fff;padding:6px 12px;white-space:nowrap}.umec-page button.umec-secondary{background:transparent;color:var(--primary-color,#2f80ed)}
 .umec-language button{min-height:30px;border-radius:0;background:transparent;color:inherit;padding:3px 8px}.umec-language button:nth-of-type(1){border-radius:6px 0 0 6px}.umec-language button:nth-of-type(2){margin-left:-1px;border-radius:0 6px 6px 0}.umec-language button.umec-language-active{position:relative;background:var(--primary-color,#2f80ed);color:#fff}
 .umec-grid,.umec-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.umec-field,.umec-form-grid label{display:flex;flex-direction:column;gap:6px;min-width:0}.umec-field span,.umec-form-grid span,.umec-mobile-label{font-size:12px;color:var(--text-muted,#667085)}.umec-field b{font-size:14px;overflow-wrap:anywhere}
-.umec-help-link{display:inline-flex;align-items:center;min-height:36px;margin-top:8px;border:1px solid var(--primary-color,#2f80ed);border-radius:6px;padding:0 12px;color:var(--primary-color,#2f80ed);text-decoration:none;box-sizing:border-box;max-width:100%;overflow-wrap:anywhere}
+.umec-tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}.umec-tabs .umec-tab-active{font-weight:600}.umec-help-panel{max-width:78ch}.umec-help-panel h3{margin-top:20px}.umec-help-panel p{line-height:1.55}.umec-help-panel aside{margin-top:20px;padding:12px;border-left:4px solid #b45309;background:#fffbeb;color:#713f12}
 .umec-page input,.umec-page select{min-height:36px;border:1px solid var(--border-color,#cbd5e1);border-radius:6px;padding:6px 8px;background:var(--input-bg,#fff);color:inherit;box-sizing:border-box}.umec-check{justify-content:end}.umec-check input{width:18px;min-height:18px}
 .umec-page button:disabled,.umec-page input:disabled{opacity:.55}.umec-page button:focus-visible,.umec-page input:focus-visible,.umec-page select:focus-visible{outline:2px solid var(--primary-color,#2f80ed);outline-offset:2px}.umec-toolbar{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap}.umec-toolbar input{flex:1 1 220px}.umec-control-toolbar button{flex:none}
 .umec-table{display:flex;flex-direction:column;border-top:1px solid var(--border-color,#d7dde5)}.umec-row{display:grid;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border-color,#d7dde5)}.umec-device-row{grid-template-columns:1.25fr .85fr 1.2fr .65fr 86px 150px}.umec-control-row{grid-template-columns:64px 1.15fr 1.2fr .65fr 1fr 120px 145px}.umec-row>span{overflow-wrap:anywhere}.umec-head{font-weight:600;color:var(--text-muted,#667085)}
