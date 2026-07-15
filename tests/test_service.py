@@ -230,6 +230,49 @@ def test_paho_151_default_tls_starts_without_password_keyword(monkeypatch):
     assert platform.connect_args == (("iot.umec.space", 8883), {"keepalive": 60})
 
 
+def test_unprovisioned_missing_ca_file_does_not_block_homeui_startup(monkeypatch, tmp_path, caplog):
+    Paho151Client.created = []
+    monkeypatch.setattr(service_module, "mqtt", Paho151)
+    missing_ca = tmp_path / "missing-ca.pem"
+    cfg = replace(config(), platform=replace(config().platform, tls=True, ca_file=str(missing_ca)))
+
+    with caplog.at_level("WARNING"):
+        UmecAgentService(cfg)
+
+    platform = Paho151Client.created[1]
+    assert platform.tls["ca_certs"] is None
+    assert (
+        "platform MQTT CA file is unavailable; using system trust store while unprovisioned"
+        in caplog.text
+    )
+
+
+def test_provisioned_identity_uses_system_trust_instead_of_provisioning_ca(monkeypatch, tmp_path, caplog):
+    cert = tmp_path / "client.crt"
+    key = tmp_path / "client.key"
+    ca = tmp_path / "provisioning" / "active" / "ca-certificate.pem"
+    cert.write_text("cert", encoding="utf-8")
+    key.write_text("key", encoding="utf-8")
+    ca.parent.mkdir(parents=True)
+    ca.write_text("ca", encoding="utf-8")
+    Paho151Client.created = []
+    monkeypatch.setattr(service_module, "mqtt", Paho151)
+    monkeypatch.setattr(service_module, "validate_mtls_file", lambda _path, _field: None)
+    cfg = replace(config(), platform=replace(
+        config().platform, tls=True, provisioned=True, ca_file=str(ca),
+        client_cert_file=str(cert), client_key_file=str(key),
+    ))
+
+    with caplog.at_level("WARNING"):
+        UmecAgentService(cfg)
+
+    platform = Paho151Client.created[1]
+    assert platform.tls["ca_certs"] is None
+    assert platform.tls["certfile"] == str(cert)
+    assert platform.tls["keyfile"] == str(key)
+    assert "ignoring provisioning CA for server trust" in caplog.text
+
+
 def test_paho_151_unencrypted_mtls_and_wss_options(monkeypatch, tmp_path):
     cert = tmp_path / "client.crt"
     key = tmp_path / "client.key"

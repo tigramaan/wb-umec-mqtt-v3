@@ -180,6 +180,7 @@ def test_reset_local_identity_removes_platform_credentials_and_profile(tmp_path)
         assert public_payload["platform"]["provisioned"] is False
         assert public_payload["platform"]["assigned_d2p_topic"] is None
         assert public_payload["platform"]["assigned_p2d_topic"] is None
+        assert public_payload["platform"]["ca_file"] is None
         assert secret_payload["platform"]["username"] is None
         assert secret_payload["platform"]["password"] is None
     finally:

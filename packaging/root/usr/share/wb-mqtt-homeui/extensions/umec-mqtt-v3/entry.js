@@ -71,7 +71,7 @@ const messages = {
     writeFailure: "Write failure",
     yes: "yes"
     ,platformOrigin: "HTTPS platform address", continue: "Continue", activate: "Open activation page",
-    activationCode: "Activation code", resetLocal: "Reset local identity", provisioning: "Device activation",
+    activationCode: "Activation code", resetLocal: "Disconnect device", provisioning: "Device activation",
     connectedManual: "Connected with an existing local profile", diagnostics: "Advanced diagnostics", authMode: "Authentication", passwordProfile: "Username/password", mtlsProfile: "Client certificate", d2pAck: "Telemetry ACK",
     mainTab: "Connection and devices", helpTab: "Help", helpTitle: "Connect a device or gateway to UMEC MQTT v3",
     helpIntro: "Enter one HTTPS platform address, approve the displayed Device Authorization code, and the device securely obtains its own MQTT identity.",
@@ -83,7 +83,7 @@ const messages = {
     wizardTitle: "Connect to platform", wizardIntro: "Enter the public HTTPS address of the UMEC platform. The device will request an activation code and then receive its MQTT profile from the platform.",
     wizardStepPlatform: "1. Platform address", wizardStepApprove: "2. Approve the code", wizardStepConnect: "3. Automatic MQTT connection",
     wizardPending: "Activation is in progress. Open the activation page, approve the code, then return here.", wizardConnected: "Connection profile is active",
-    defaultPlatform: "Default: https://iot.umec.space"
+    defaultPlatform: "Default: https://iot.umec.space", cancelActivation: "Cancel connection"
   },
   ru: {
     access: "Через WirenBoard WebUI",
@@ -157,7 +157,7 @@ const messages = {
     writeFailure: "Ошибка записи",
     yes: "да"
     ,platformOrigin: "HTTPS-адрес платформы", continue: "Продолжить", activate: "Открыть страницу активации",
-    activationCode: "Код активации", resetLocal: "Удалить локальную identity", provisioning: "Активация устройства",
+    activationCode: "Код активации", resetLocal: "Отключить устройство", provisioning: "Активация устройства",
     connectedManual: "Подключено существующим локальным профилем", diagnostics: "Расширенная диагностика", authMode: "Аутентификация", passwordProfile: "Логин/пароль", mtlsProfile: "Клиентский сертификат", d2pAck: "ACK телеметрии",
     mainTab: "Подключение и устройства", helpTab: "Помощь", helpTitle: "Подключение устройства или шлюза к UMEC MQTT v3",
     helpIntro: "Введите один HTTPS-адрес платформы и подтвердите показанный Device Authorization код: устройство безопасно получит собственную MQTT identity.",
@@ -169,7 +169,7 @@ const messages = {
     wizardTitle: "Подключение к платформе", wizardIntro: "Введите публичный HTTPS-адрес платформы UMEC. Устройство запросит код активации, а затем получит MQTT-профиль от платформы.",
     wizardStepPlatform: "1. Адрес платформы", wizardStepApprove: "2. Подтверждение кода", wizardStepConnect: "3. Автоматическое MQTT-подключение",
     wizardPending: "Активация выполняется. Откройте страницу активации, подтвердите код и вернитесь сюда.", wizardConnected: "Профиль подключения активен",
-    defaultPlatform: "По умолчанию: https://iot.umec.space"
+    defaultPlatform: "По умолчанию: https://iot.umec.space", cancelActivation: "Отменить подключение"
   }
 };
 
@@ -193,7 +193,7 @@ function UmecPage(context) {
 }
 
 function mount(root, context) {
-  const initialLanguage = context.i18n && String(context.i18n.language || "").toLowerCase().startsWith("en") ? "en" : "ru";
+  const initialLanguage = "ru";
   const state = {
     status: null,
     config: null,
@@ -209,7 +209,8 @@ function mount(root, context) {
     language: initialLanguage,
     provisioning: null,
     provisioningUnavailable: false,
-    activeTab: "main"
+    activeTab: "main",
+    provisioningPollTimer: null
   };
   const t = (key) => messages[state.language][key] || messages.en[key] || key;
 
@@ -348,6 +349,41 @@ function mount(root, context) {
       .some((value) => String(value || "").toLowerCase().includes(needle)));
   };
 
+  const provisioningNeedsPolling = (payload) => {
+    if (!payload || !payload.state) return false;
+    return ["discovering", "authorizing", "awaiting_user", "authorized", "exchanging", "mqtt_connecting"].includes(payload.state);
+  };
+
+  const clearProvisioningPoll = () => {
+    if (state.provisioningPollTimer) {
+      clearTimeout(state.provisioningPollTimer);
+      state.provisioningPollTimer = null;
+    }
+  };
+
+  const refreshProvisioningOnly = async () => {
+    try {
+      const next = await context.api.get("/provisioning-status");
+      state.provisioning = next;
+      state.provisioningUnavailable = false;
+      if (["connected", "connected_manual_or_imported", "provisioned"].includes(next.state)) {
+        await load();
+        return;
+      }
+      render();
+    } catch (_error) {
+      state.provisioningUnavailable = true;
+      render();
+    }
+  };
+
+  const scheduleProvisioningPoll = () => {
+    clearProvisioningPoll();
+    if (!provisioningNeedsPolling(state.provisioning)) return;
+    const delayMs = state.provisioning && state.provisioning.userCode ? 5000 : 1000;
+    state.provisioningPollTimer = setTimeout(refreshProvisioningOnly, delayMs);
+  };
+
   const bulkSelect = (selected) => {
     if (!context.isAdmin) return;
     readControlForm(root, state.controls);
@@ -365,6 +401,7 @@ function mount(root, context) {
     bindCommonHandlers();
     if (state.selectedDevice) bindControlHandlers();
     else if (state.activeTab === "main") bindDeviceHandlers();
+    scheduleProvisioningPoll();
   };
 
   const languageControl = () => `<div class="umec-language" role="group" aria-label="${escapeHtml(t("language"))}">
@@ -396,11 +433,10 @@ function mount(root, context) {
     if (needsWizard) {
       return `
         <section class="umec-section umec-wizard-shell">
-          <div class="umec-heading"><h2>UMEC MQTT v3</h2>${languageControl()}</div>${tabs()}
+          <div class="umec-heading"><h2>UMEC MQTT v3</h2>${languageControl()}</div>
           <div class="umec-wizard-intro"><h3>${escapeHtml(t("wizardTitle"))}</h3><p>${escapeHtml(t("wizardIntro"))}</p></div>
         </section>
         ${provisioningPanel}
-        ${diagnosticsPanel}
         ${statusMessage(state, t, context.isAdmin)}
       `;
     }
@@ -501,11 +537,31 @@ function mount(root, context) {
   const bindDeviceHandlers = () => {
     const provisionForm = root.querySelector("#umec-provisioning-form");
     if (provisionForm) {
-      provisionForm.addEventListener("submit", async (event) => { event.preventDefault(); await context.api.post("/provisioning-start", {origin: provisionForm.elements.origin.value}); await load(); });
+      provisionForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        state.messageKey = "";
+        try {
+          state.provisioning = await context.api.post("/provisioning-start", {origin: provisionForm.elements.origin.value});
+          state.provisioningUnavailable = false;
+        } catch (_error) {
+          state.messageKey = "requestFailed";
+        }
+        render();
+      });
     }
     const provisioningReset = root.querySelector("[data-reset-provisioning]");
     if (provisioningReset) {
-      provisioningReset.addEventListener("click", async () => { await context.api.post("/provisioning-reset", {}); await load(); });
+      provisioningReset.addEventListener("click", async () => {
+        state.messageKey = "";
+        try {
+          state.provisioning = await context.api.post("/provisioning-reset", {});
+          state.provisioningUnavailable = false;
+          await load();
+        } catch (_error) {
+          state.messageKey = "requestFailed";
+          render();
+        }
+      });
     }
     const configForm = root.querySelector("#umec-config-form");
     if (configForm) configForm.addEventListener("submit", saveConfig);
@@ -562,10 +618,11 @@ function provisioningStatusPanel(p, state, t, context) {
     ? `<form id="umec-provisioning-form" class="umec-wizard-form"><label><span>${escapeHtml(t("platformOrigin"))}</span><input name="origin" type="url" required value="${escapeHtml(originValue)}" placeholder="https://iot.umec.space"><small>${escapeHtml(t("defaultPlatform"))}</small></label><button ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t("continue"))}</button></form>`
     : "";
   const activation = p.userCode
-    ? `<div class="umec-activation-code"><span>${escapeHtml(t("activationCode"))}</span><b>${escapeHtml(p.userCode)}</b></div><a class="umec-button" target="_blank" rel="noopener noreferrer" href="${escapeHtml(p.verificationUriComplete)}">${escapeHtml(t("activate"))}</a><p>${escapeHtml(t("wizardPending"))}</p>`
+    ? `<div class="umec-activation-code"><span>${escapeHtml(t("activationCode"))}</span><b>${escapeHtml(p.userCode)}</b></div><a class="umec-button" target="_blank" rel="noopener noreferrer" href="${escapeHtml(activationHref(p))}">${escapeHtml(t("activate"))}</a><p>${escapeHtml(t("wizardPending"))}</p>`
     : "";
   const steps = wizard ? `<ol class="umec-wizard-steps"><li>${escapeHtml(t("wizardStepPlatform"))}</li><li>${escapeHtml(t("wizardStepApprove"))}</li><li>${escapeHtml(t("wizardStepConnect"))}</li></ol>` : "";
-  const reset = p.state === "unconfigured" && !p.userCode ? "" : `<button type="button" data-reset-provisioning ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t("resetLocal"))}</button>`;
+  const resetLabel = wizard ? t("cancelActivation") : t("resetLocal");
+  const reset = p.state === "unconfigured" && !p.userCode ? "" : `<button type="button" data-reset-provisioning ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(resetLabel)}</button>`;
   return `<section class="umec-section ${wizard ? "umec-provisioning-wizard" : ""}"><h3>${escapeHtml(t("provisioning"))}</h3>
     ${steps}<p role="status">${escapeHtml(statusText)}</p>${activation}${form}${reset}
   </section>`;
@@ -596,6 +653,15 @@ function isProvisioningWizardState(p, status) {
   if (p.state === "connected_manual_or_imported" || p.state === "connected" || p.state === "provisioned") return false;
   if (status && status.platformMqttConnected) return false;
   return p.state === "unconfigured" || Boolean(p.userCode) || p.state === "authorizing" || p.state === "awaiting_user";
+}
+
+function activationHref(payload) {
+  if (payload.activationUrl && payload.userCode) {
+    const url = new URL(payload.activationUrl);
+    url.searchParams.set("user_code", payload.userCode);
+    return url.toString();
+  }
+  return payload.verificationUriComplete || "#";
 }
 
 function platformOriginValue(config) {

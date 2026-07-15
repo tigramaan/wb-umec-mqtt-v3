@@ -143,7 +143,7 @@ class UmecAgentService:
         public = public_config_payload(self.config)
         public["platform"] = {
             "host": connection["host"], "port": connection["port"], "tenant": connection["tenant_id"],
-            "device_id": connection["device_id"], "tls": True, "ca_file": str(self.provisioning_store.active / "ca-certificate.pem"),
+            "device_id": connection["device_id"], "tls": True, "ca_file": None,
             "insecure_tls": False, "transport": "tcp", "websocket_path": "/mqtt", "protocol_version": "3.1.1",
             "client_cert_file": str(self.provisioning_store.active / "certificate.pem"),
             "client_key_file": str(self.provisioning_store.active / "private-key.pem"),
@@ -182,12 +182,21 @@ class UmecAgentService:
                 validate_mtls_file(platform.client_cert_file, "platform.client_cert_file")
                 validate_mtls_file(platform.client_key_file or "", "platform.client_key_file")
             if platform.client_key_password:
+                ca_file = self._effective_platform_ca_file(platform)
+                if ca_file and not Path(ca_file).exists():
+                    if platform.provisioned:
+                        raise FileNotFoundError(ca_file)
+                    LOGGER.warning(
+                        "platform MQTT CA file is unavailable; using system trust store while unprovisioned: %s",
+                        ca_file,
+                    )
+                    ca_file = None
                 tls_set_context = getattr(client, "tls_set_context", None)
                 if tls_set_context is None:
                     raise ValueError(
                         "platform.client_key_password requires Paho tls_set_context support"
                     )
-                context = ssl.create_default_context(cafile=platform.ca_file)
+                context = ssl.create_default_context(cafile=ca_file)
                 context.minimum_version = ssl.TLSVersion.TLSv1_2
                 if platform.insecure_tls:
                     context.check_hostname = False
@@ -199,10 +208,19 @@ class UmecAgentService:
                 )
                 tls_set_context(context)
             else:
+                ca_file = self._effective_platform_ca_file(platform)
+                if ca_file and not Path(ca_file).exists():
+                    if platform.provisioned:
+                        raise FileNotFoundError(ca_file)
+                    LOGGER.warning(
+                        "platform MQTT CA file is unavailable; using system trust store while unprovisioned: %s",
+                        ca_file,
+                    )
+                    ca_file = None
                 # Paho 1.5.1 has no keyfile_password parameter. Omitting it is
                 # required even when its value would otherwise be None.
                 client.tls_set(
-                    ca_certs=platform.ca_file,
+                    ca_certs=ca_file,
                     certfile=platform.client_cert_file,
                     keyfile=platform.client_key_file,
                     cert_reqs=ssl.CERT_NONE if platform.insecure_tls else ssl.CERT_REQUIRED,
@@ -211,6 +229,18 @@ class UmecAgentService:
             client.tls_insecure_set(platform.insecure_tls)
         if platform.transport == "websocket":
             client.ws_set_options(path=platform.websocket_path)
+
+    def _effective_platform_ca_file(self, platform) -> str | None:
+        ca_file = platform.ca_file
+        if not (platform.provisioned and ca_file):
+            return ca_file
+        ca_path = Path(ca_file)
+        if ca_path.name == "ca-certificate.pem" and "provisioning/active" in ca_path.as_posix():
+            LOGGER.warning(
+                "provisioned MQTT profile uses public platform TLS; ignoring provisioning CA for server trust"
+            )
+            return None
+        return ca_file
 
     def _connect_clients(self) -> None:
         with self.lock:

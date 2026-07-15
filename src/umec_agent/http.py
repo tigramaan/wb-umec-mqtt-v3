@@ -328,6 +328,7 @@ class UmecHomeUiSocketServer:
                         "platform": {
                             "assigned_d2p_topic": None,
                             "assigned_p2d_topic": None,
+                            "ca_file": None,
                             "client_cert_file": None,
                             "client_key_file": None,
                             "provisioned": False,

@@ -35,42 +35,57 @@ class ProvisioningCoordinator:
         self.installed = installed
         self.status = ProvisioningStatus("connected" if store.active.exists() else "unconfigured")
         self._lock, self._thread = threading.Lock(), None
+        self._operation_id = 0
 
     def start(self, origin_value: str) -> dict[str, Any]:
         origin = normalize_origin(origin_value)
         with self._lock:
             if self._thread and self._thread.is_alive(): raise ValueError("provisioning_in_progress")
+            self._operation_id += 1
+            operation_id = self._operation_id
             self.status = ProvisioningStatus("discovering")
-            self._thread = threading.Thread(target=self._run, args=(origin,), daemon=True, name="umec-device-flow")
+            self._thread = threading.Thread(target=self._run, args=(origin, operation_id), daemon=True, name="umec-device-flow")
             self._thread.start()
         return self.status.public()
 
     def reset(self) -> dict[str, Any]:
         with self._lock:
-            if self._thread and self._thread.is_alive(): raise ValueError("provisioning_in_progress")
-            self.store.reset_local(); self.status = ProvisioningStatus()
+            self._operation_id += 1
+            self._thread = None
+            self.store.reset_local()
+            self.status = ProvisioningStatus()
             return self.status.public()
 
     def public_status(self) -> dict[str, Any]:
         with self._lock: return self.status.public()
 
-    def _set(self, state: str, **values: Any) -> None:
+    def _is_current(self, operation_id: int) -> bool:
         with self._lock:
+            return operation_id == self._operation_id
+
+    def _set(self, operation_id: int, state: str, **values: Any) -> bool:
+        with self._lock:
+            if operation_id != self._operation_id:
+                return False
             self.status.state = state
             for key, value in values.items(): setattr(self.status, key, value)
+            return True
 
-    def _run(self, origin: str) -> None:
+    def _run(self, origin: str, operation_id: int) -> None:
         access_token = None
         try:
             discovery, oidc = self.client.discover(origin)
+            if not self._is_current(operation_id): return
             auth = self.client.authorize(oidc)
+            if not self._is_current(operation_id): return
             expires_at = self.clock() + auth.expires_in
             self.store.save_pending(PendingGrant(origin, auth.device_code, expires_at, auth.interval))
-            self._set("awaiting_user", user_code=auth.user_code, verification_uri_complete=auth.verification_uri_complete,
-                      activation_url=origin + "/activate", expires_at=expires_at, error_code=None)
+            if not self._set(operation_id, "awaiting_user", user_code=auth.user_code, verification_uri_complete=auth.verification_uri_complete,
+                             activation_url=origin + "/activate", expires_at=expires_at, error_code=None): return
             interval = auth.interval
             while self.clock() < expires_at:
                 self.sleeper(interval)
+                if not self._is_current(operation_id): return
                 try: access_token = self.client.poll(oidc, auth.device_code)
                 except ProvisioningHttpError as exc:
                     if exc.code == "authorization_pending": continue
@@ -78,9 +93,10 @@ class ProvisioningCoordinator:
                     raise
                 break
             if not access_token: raise ProvisioningHttpError("expired_token")
-            self._set("authorized", user_code=None, verification_uri_complete=None)
-            self._set("exchanging")
+            if not self._set(operation_id, "authorized", user_code=None, verification_uri_complete=None): return
+            if not self._set(operation_id, "exchanging"): return
             key, csr = self.store.prepare_key_and_csr()
+            if not self._is_current(operation_id): return
             idempotency_key = secrets.token_hex(16)
             for attempt in range(3):
                 try:
@@ -89,14 +105,17 @@ class ProvisioningCoordinator:
                 except ProvisioningHttpError as exc:
                     if not exc.ambiguous or attempt == 2: raise
                     self.sleeper(1 << attempt)
+                    if not self._is_current(operation_id): return
             access_token = None
+            if not self._is_current(operation_id): return
             self.store.install(identity, key)
             self.store.clear_pending()
-            self._set("mqtt_connecting", expires_at=None)
+            if not self._set(operation_id, "mqtt_connecting", expires_at=None): return
             if self.installed: self.installed()
         except (ContractError, ProvisioningHttpError, ValueError, OSError) as exc:
-            code = getattr(exc, "code", "provisioning_failed")
-            self.store.clear_pending()
-            self._set("unconfigured", error_code=code, user_code=None, verification_uri_complete=None, expires_at=None)
+            if self._is_current(operation_id):
+                code = getattr(exc, "code", "provisioning_failed")
+                self.store.clear_pending()
+                self._set(operation_id, "unconfigured", error_code=code, user_code=None, verification_uri_complete=None, expires_at=None)
         finally:
             access_token = None

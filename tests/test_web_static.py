@@ -80,6 +80,13 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert "platformOriginValue" in js
     assert "https://iot.umec.space" in js
     assert "renderDiagnosticsPanel" in js
+    assert "activationHref" in js
+    assert "activationUrl" in js
+    assert "cancelActivation" in js
+    assert "Отменить подключение" in js
+    assert "scheduleProvisioningPoll" in js
+    assert "refreshProvisioningOnly" in js
+    assert 'context.api.post("/provisioning-start"' in js
 
 
 def test_internal_help_is_localized_and_safe():
@@ -95,7 +102,7 @@ def test_internal_help_is_localized_and_safe():
 def test_extension_language_control_follows_homeui_and_switches_locally_for_all_roles():
     js = ENTRY.read_text(encoding="utf-8")
 
-    assert 'String(context.i18n.language || "").toLowerCase().startsWith("en") ? "en" : "ru"' in js
+    assert 'const initialLanguage = "ru";' in js
     assert 'language: initialLanguage' in js
     assert 'role="group" aria-label="${escapeHtml(t("language"))}"' in js
     assert 'data-language="ru"' in js
