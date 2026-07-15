@@ -75,6 +75,11 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert "integrations/umec-mqtt-v3-help" not in js
     assert "renderHelpView" in js
     assert 'data-tab="help"' in js
+    assert "isProvisioningWizardState" in js
+    assert "umec-wizard-form" in js
+    assert "platformOriginValue" in js
+    assert "https://iot.umec.space" in js
+    assert "renderDiagnosticsPanel" in js
 
 
 def test_internal_help_is_localized_and_safe():
