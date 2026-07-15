@@ -19,6 +19,13 @@ Filename: systemd_247.3-7_all.deb
 Size: 1
 Description: APT solver fixture
 
+Package: python3-cryptography
+Version: 3.4.8-1
+Architecture: all
+Filename: python3-cryptography_3.4.8-1_all.deb
+Size: 1
+Description: APT solver fixture
+
 Package: wb-homeui-backend
 Version: 2.238.3
 Architecture: all

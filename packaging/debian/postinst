@@ -4,6 +4,24 @@ set -e
 unit=wb-umec-mqtt-v3-agent.service
 
 if [ "$1" = "configure" ]; then
+  if command -v getent >/dev/null 2>&1 && command -v addgroup >/dev/null 2>&1 && command -v adduser >/dev/null 2>&1; then
+    if ! getent group wb-umec-mqtt-v3 >/dev/null; then addgroup --system wb-umec-mqtt-v3 >/dev/null; fi
+    if ! getent passwd wb-umec-mqtt-v3 >/dev/null; then
+      adduser --system --ingroup wb-umec-mqtt-v3 --home /var/lib/wb-umec-mqtt-v3-agent --no-create-home --disabled-login wb-umec-mqtt-v3 >/dev/null
+    fi
+  fi
+  if command -v install >/dev/null 2>&1; then
+    install -d -o wb-umec-mqtt-v3 -g wb-umec-mqtt-v3 -m 0700 /var/lib/wb-umec-mqtt-v3-agent
+    install -d -o wb-umec-mqtt-v3 -g wb-umec-mqtt-v3 -m 0750 /etc/umec
+  fi
+  if command -v chown >/dev/null 2>&1; then
+    chown wb-umec-mqtt-v3:wb-umec-mqtt-v3 /etc/umec/wb-umec-mqtt-v3-agent.json /etc/umec/wb-umec-mqtt-v3-agent.secret.json 2>/dev/null || true
+  fi
+  if [ ! -e /etc/umec/wb-umec-mqtt-v3-agent.json ] && command -v cp >/dev/null 2>&1; then
+    cp /etc/umec/wb-umec-mqtt-v3-agent.json.example /etc/umec/wb-umec-mqtt-v3-agent.json
+    chmod 0600 /etc/umec/wb-umec-mqtt-v3-agent.json
+    chown wb-umec-mqtt-v3:wb-umec-mqtt-v3 /etc/umec/wb-umec-mqtt-v3-agent.json 2>/dev/null || true
+  fi
   if command -v deb-systemd-helper >/dev/null 2>&1; then
     # was-enabled defaults to true on first install. On upgrades it preserves
     # an administrator's explicit disable; deliberately do not unmask here.

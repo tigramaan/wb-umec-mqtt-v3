@@ -45,6 +45,9 @@ class PlatformMqttConfig:
     client_cert_file: str | None = None
     client_key_file: str | None = None
     client_key_password: str | None = None
+    assigned_d2p_topic: str | None = None
+    assigned_p2d_topic: str | None = None
+    provisioned: bool = False
 
     @property
     def mtls_configured(self) -> bool:
@@ -113,11 +116,11 @@ class AgentConfig:
 
     @property
     def d2p_topic(self) -> str:
-        return f"{self.platform.tenant}/{self.platform.device_id}/d2p"
+        return self.platform.assigned_d2p_topic or f"{self.platform.tenant}/{self.platform.device_id}/d2p"
 
     @property
     def p2d_topic(self) -> str:
-        return f"{self.platform.tenant}/{self.platform.device_id}/p2d"
+        return self.platform.assigned_p2d_topic or f"{self.platform.tenant}/{self.platform.device_id}/p2d"
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -257,6 +260,9 @@ def load_config_from_raw(public: dict[str, Any], secret: dict[str, Any] | None =
         client_cert_file=client_cert_file,
         client_key_file=client_key_file,
         client_key_password=client_key_password,
+        assigned_d2p_topic=_optional_topic(platform_raw.get("assigned_d2p_topic"), "platform.assigned_d2p_topic"),
+        assigned_p2d_topic=_optional_topic(platform_raw.get("assigned_p2d_topic"), "platform.assigned_p2d_topic"),
+        provisioned=_bool(platform_raw.get("provisioned", False), "platform.provisioned"),
     )
 
     local_mqtt = LocalMqttConfig(
@@ -327,6 +333,9 @@ def public_config_payload(config: AgentConfig) -> dict[str, Any]:
             "protocol_version": config.platform.protocol_version,
             "client_cert_file": config.platform.client_cert_file,
             "client_key_file": config.platform.client_key_file,
+            "assigned_d2p_topic": config.platform.assigned_d2p_topic,
+            "assigned_p2d_topic": config.platform.assigned_p2d_topic,
+            "provisioned": config.platform.provisioned,
         },
         "web": {
             "enabled": config.web.enabled,
@@ -434,6 +443,13 @@ def _optional_private_file_path(value: Any, field: str) -> str | None:
     return value
 
 
+def _optional_topic(value: Any, field: str) -> str | None:
+    value = _optional_string(value, field)
+    if value is not None and (not value or "+" in value or "#" in value or value.startswith("/") or value.endswith("/")):
+        raise ValueError(f"{field} must be one exact MQTT topic")
+    return value
+
+
 def validate_mtls_file(path_value: str, field: str) -> None:
     """Validate mTLS material immediately before handing its path to OpenSSL."""
     try:
@@ -442,8 +458,8 @@ def validate_mtls_file(path_value: str, field: str) -> None:
         raise ValueError(f"{field} is not an accessible private file") from exc
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
         raise ValueError(f"{field} must be a regular non-symlink file")
-    if info.st_uid != 0 or info.st_mode & 0o077:
-        raise ValueError(f"{field} must be owned by root and not accessible by group or others")
+    if info.st_uid not in {0, os.geteuid()} or info.st_mode & 0o077:
+        raise ValueError(f"{field} must be service-owned and not accessible by group or others")
 
 
 def _identifier(value: Any, field: str, *, allow_dot: bool = False) -> str:

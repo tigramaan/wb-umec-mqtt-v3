@@ -4,10 +4,10 @@
     "port": 1883
   },
   "platform": {
-    "host": "iot.umec.space",
+    "host": "127.0.0.1",
     "port": 8883,
-    "tenant": "tenant-a",
-    "device_id": "wb-aw4otjo3-v3",
+    "tenant": "unconfigured",
+    "device_id": "unconfigured",
     "tls": true,
     "ca_file": null,
     "insecure_tls": false,

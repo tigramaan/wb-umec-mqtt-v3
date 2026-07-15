@@ -35,6 +35,7 @@ PUBLIC_SECTION_KEYS = {
     "platform": {
         "host", "port", "tenant", "device_id", "tls", "ca_file", "insecure_tls",
         "transport", "websocket_path", "protocol_version", "client_cert_file", "client_key_file",
+        "assigned_d2p_topic", "assigned_p2d_topic", "provisioned",
     },
     "web": {"enabled", "socket_path"},
 }

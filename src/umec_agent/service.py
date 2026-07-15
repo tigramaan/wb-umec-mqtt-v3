@@ -20,6 +20,11 @@ except ImportError as exc:  # pragma: no cover - startup guard
 
 from .commands import CommandError, P2dAction, PlatformResponse, parse_platform_payload
 from .config import DEFAULT_CONFIG_PATH, DEFAULT_SECRET_PATH, AgentConfig, load_config, validate_mtls_file
+from .provisioning import ProvisioningCoordinator
+from .provisioning_client import ProvisioningClient
+from .provisioning_store import ProvisioningStore
+from .config import public_config_payload, secret_config_payload
+from .config_pair_store import write_config_pair
 from .http import UmecHomeUiSocketServer
 from .local_wb import SERVICE_DEVICES, WirenBoardSnapshot
 from .protocol import (
@@ -65,6 +70,7 @@ class RuntimeState:
     last_state_mode: int | None = None
     last_state_module_ids: tuple[str, ...] = ()
     pending_requests: OrderedDict[int, str] = field(default_factory=OrderedDict)
+    initial_inventory_acked: bool = False
 
 
 class UmecAgentService:
@@ -92,6 +98,9 @@ class UmecAgentService:
         self.lock = threading.RLock()
         self.publish_lock = threading.Lock()
         self.stop_event = threading.Event()
+        self.provisioning_store = ProvisioningStore(Path("/var/lib/wb-umec-mqtt-v3-agent/provisioning"))
+        self.provisioning = ProvisioningCoordinator(self.provisioning_store, ProvisioningClient(),
+                                                    installed=self._activate_provisioned_identity)
         self._running = False
         self.local_client = self._create_mqtt_client(f"umec-local-{config.platform.device_id}")
         self.platform_client = self._create_platform_client(config)
@@ -104,6 +113,7 @@ class UmecAgentService:
             modules_provider=self.module_summaries,
             controls_provider=self.control_summaries,
             config_updated=self._config_updated,
+            provisioning=self.provisioning,
         )
 
     def run(self) -> None:
@@ -128,6 +138,21 @@ class UmecAgentService:
     def stop(self) -> None:
         self.stop_event.set()
 
+    def _activate_provisioned_identity(self) -> None:
+        connection = json.loads((self.provisioning_store.active / "connection.json").read_text(encoding="utf-8"))
+        public = public_config_payload(self.config)
+        public["platform"] = {
+            "host": connection["host"], "port": connection["port"], "tenant": connection["tenant_id"],
+            "device_id": connection["device_id"], "tls": True, "ca_file": str(self.provisioning_store.active / "ca-certificate.pem"),
+            "insecure_tls": False, "transport": "tcp", "websocket_path": "/mqtt", "protocol_version": "3.1.1",
+            "client_cert_file": str(self.provisioning_store.active / "certificate.pem"),
+            "client_key_file": str(self.provisioning_store.active / "private-key.pem"),
+            "assigned_d2p_topic": connection["d2p_topic"], "assigned_p2d_topic": connection["p2d_topic"],
+            "provisioned": True,
+        }
+        write_config_pair(self.config_path, public, 0o600, self.secret_path, secret_config_payload(self.config), 0o600)
+        self.stop()
+
     def _configure_clients(self) -> None:
         self.local_client.on_connect = self._on_local_connect
         self.local_client.on_disconnect = self._on_local_disconnect
@@ -151,6 +176,8 @@ class UmecAgentService:
                 platform.password,
             )
         if platform.tls:
+            if platform.provisioned and (platform.insecure_tls or platform.transport != "tcp" or not platform.mtls_configured):
+                raise ValueError("provisioned identity requires verified mTLS over MQTT TCP")
             if platform.client_cert_file:
                 validate_mtls_file(platform.client_cert_file, "platform.client_cert_file")
                 validate_mtls_file(platform.client_key_file or "", "platform.client_key_file")
@@ -161,6 +188,7 @@ class UmecAgentService:
                         "platform.client_key_password requires Paho tls_set_context support"
                     )
                 context = ssl.create_default_context(cafile=platform.ca_file)
+                context.minimum_version = ssl.TLSVersion.TLSv1_2
                 if platform.insecure_tls:
                     context.check_hostname = False
                     context.verify_mode = ssl.CERT_NONE
@@ -178,6 +206,7 @@ class UmecAgentService:
                     certfile=platform.client_cert_file,
                     keyfile=platform.client_key_file,
                     cert_reqs=ssl.CERT_NONE if platform.insecure_tls else ssl.CERT_REQUIRED,
+                    tls_version=ssl.PROTOCOL_TLS_CLIENT if platform.provisioned else ssl.PROTOCOL_TLS,
                 )
             client.tls_insecure_set(platform.insecure_tls)
         if platform.transport == "websocket":
@@ -348,6 +377,9 @@ class UmecAgentService:
             status = "matched" if kind else "unmatched"
             self.state.last_platform_response = f"{status}:{response.response_id}"
             self.state.last_platform_response_ts = time.time()
+            if kind == "inventory" and response.error is None:
+                self.state.initial_inventory_acked = True
+                self.provisioning._set("connected")
         if missing:
             self._record_error(f"unmatched platform response id={response.response_id}")
 
@@ -416,6 +448,8 @@ class UmecAgentService:
                     or heartbeat_due
                     or now - self.state.last_state_attempt_ts >= self.config.state_interval_sec
                 )
+                if self.config.platform.provisioned and not self.state.initial_inventory_acked:
+                    state_due = False
                 scheduling_reasons = []
                 if force_resync:
                     scheduling_reasons.append("force_resync")
@@ -443,12 +477,13 @@ class UmecAgentService:
         with self.lock:
             inventory_generation = self.state.inventory_generation
             snapshot_revision = self.snapshot.inventory_revision
-            message_id = self.ids.next() if self.state.ack_enabled else None
+            ack_enabled = 1 if self.config.platform.provisioned else self.state.ack_enabled
+            message_id = self.ids.next() if ack_enabled else None
             message = build_inventory(
                 self.config,
                 self.snapshot,
                 message_id=message_id,
-                ack_enabled=self.state.ack_enabled,
+                ack_enabled=ack_enabled,
             )
         if not self._publish_d2p(message, kind="inventory"):
             return False

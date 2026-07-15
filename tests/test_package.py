@@ -253,8 +253,8 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
         members["data.tar.gz"],
         "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/help.js",
     )
-    assert "What this page cannot do yet" in help_text
-    assert "Чего эта страница пока не умеет" in help_text
+    assert "Reset and revocation boundary" in help_text
+    assert "Граница Reset и отзыва" in help_text
     assert "materialize:device-identities" in help_text
     assert "local_mqtt" not in entry_text
     assert "localHost" not in entry_text
@@ -268,6 +268,7 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     control_text = _control_text(members["control.tar.gz"])
     assert f"Version: {_project_version()}" in control_text
     assert "python3-paho-mqtt (>= 1.5.1-1)" in control_text
+    assert "python3-cryptography" in control_text
     assert "wb-mqtt-homeui (>= 2.238.3)" in control_text
     assert "wb-homeui-backend" not in control_text
     assert "python3-paho-mqtt (>= 1.6)" not in control_text

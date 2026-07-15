@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import secrets
+import threading
+import time
+from dataclasses import dataclass
+from typing import Any, Callable
+
+from .provisioning_client import ProvisioningClient, ProvisioningHttpError
+from .provisioning_contracts import ContractError, normalize_origin
+from .provisioning_store import PendingGrant, ProvisioningStore
+
+
+@dataclass
+class ProvisioningStatus:
+    state: str = "unconfigured"
+    error_code: str | None = None
+    user_code: str | None = None
+    verification_uri_complete: str | None = None
+    activation_url: str | None = None
+    expires_at: float | None = None
+
+    def public(self) -> dict[str, Any]:
+        return {"state": self.state, "errorCode": self.error_code, "userCode": self.user_code,
+                "verificationUriComplete": self.verification_uri_complete, "activationUrl": self.activation_url,
+                "expiresAt": self.expires_at}
+
+
+class ProvisioningCoordinator:
+    """Single-operation controller; secrets are confined to the worker stack."""
+    def __init__(self, store: ProvisioningStore, client: ProvisioningClient | None = None,
+                 *, clock: Callable[[], float] = time.time, sleeper: Callable[[float], None] = time.sleep,
+                 installed: Callable[[], None] | None = None) -> None:
+        self.store, self.client, self.clock, self.sleeper = store, client or ProvisioningClient(), clock, sleeper
+        self.installed = installed
+        self.status = ProvisioningStatus("connected" if store.active.exists() else "unconfigured")
+        self._lock, self._thread = threading.Lock(), None
+
+    def start(self, origin_value: str) -> dict[str, Any]:
+        origin = normalize_origin(origin_value)
+        with self._lock:
+            if self._thread and self._thread.is_alive(): raise ValueError("provisioning_in_progress")
+            self.status = ProvisioningStatus("discovering")
+            self._thread = threading.Thread(target=self._run, args=(origin,), daemon=True, name="umec-device-flow")
+            self._thread.start()
+        return self.status.public()
+
+    def reset(self) -> dict[str, Any]:
+        with self._lock:
+            if self._thread and self._thread.is_alive(): raise ValueError("provisioning_in_progress")
+            self.store.reset_local(); self.status = ProvisioningStatus()
+            return self.status.public()
+
+    def public_status(self) -> dict[str, Any]:
+        with self._lock: return self.status.public()
+
+    def _set(self, state: str, **values: Any) -> None:
+        with self._lock:
+            self.status.state = state
+            for key, value in values.items(): setattr(self.status, key, value)
+
+    def _run(self, origin: str) -> None:
+        access_token = None
+        try:
+            discovery, oidc = self.client.discover(origin)
+            auth = self.client.authorize(oidc)
+            expires_at = self.clock() + auth.expires_in
+            self.store.save_pending(PendingGrant(origin, auth.device_code, expires_at, auth.interval))
+            self._set("awaiting_user", user_code=auth.user_code, verification_uri_complete=auth.verification_uri_complete,
+                      activation_url=origin + "/activate", expires_at=expires_at, error_code=None)
+            interval = auth.interval
+            while self.clock() < expires_at:
+                self.sleeper(interval)
+                try: access_token = self.client.poll(oidc, auth.device_code)
+                except ProvisioningHttpError as exc:
+                    if exc.code == "authorization_pending": continue
+                    if exc.code == "slow_down": interval += 5; continue
+                    raise
+                break
+            if not access_token: raise ProvisioningHttpError("expired_token")
+            self._set("authorized", user_code=None, verification_uri_complete=None)
+            self._set("exchanging")
+            key, csr = self.store.prepare_key_and_csr()
+            idempotency_key = secrets.token_hex(16)
+            for attempt in range(3):
+                try:
+                    identity = self.client.exchange(discovery, access_token, csr, idempotency_key)
+                    break
+                except ProvisioningHttpError as exc:
+                    if not exc.ambiguous or attempt == 2: raise
+                    self.sleeper(1 << attempt)
+            access_token = None
+            self.store.install(identity, key)
+            self.store.clear_pending()
+            self._set("mqtt_connecting", expires_at=None)
+            if self.installed: self.installed()
+        except (ContractError, ProvisioningHttpError, ValueError, OSError) as exc:
+            code = getattr(exc, "code", "provisioning_failed")
+            self.store.clear_pending()
+            self._set("unconfigured", error_code=code, user_code=None, verification_uri_complete=None, expires_at=None)
+        finally:
+            access_token = None

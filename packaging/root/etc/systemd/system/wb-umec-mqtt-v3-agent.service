@@ -9,12 +9,19 @@ ExecStart=/usr/bin/wb-umec-mqtt-v3-agent
 Restart=always
 RestartSec=5
 RestartPreventExitStatus=78
-User=root
-Group=root
+User=wb-umec-mqtt-v3
+Group=wb-umec-mqtt-v3
+SupplementaryGroups=dialout
+StateDirectory=wb-umec-mqtt-v3-agent
+StateDirectoryMode=0700
 RuntimeDirectory=wb-umec-mqtt-v3-agent
 RuntimeDirectoryMode=0750
 UMask=0007
 NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/etc/umec /var/lib/wb-umec-mqtt-v3-agent /run/wb-umec-mqtt-v3-agent
 
 [Install]
 WantedBy=multi-user.target

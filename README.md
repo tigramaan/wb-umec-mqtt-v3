@@ -18,37 +18,31 @@ v3.
 Агент не открывает публичный HTTP-порт и не имеет отдельной web-админки.
 Оператор работает через штатный Wiren Board WebUI.
 
-## Быстрый запуск на контроллере
+## Подключение через Device Authorization
 
 1. Скопировать `.deb` на контроллер.
 2. Убедиться, что APT-репозиторий Wiren Board содержит
    `wb-mqtt-homeui >= 2.238.3`.
-3. Установить пакет:
+3. Установить единственный пакет агента:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.3.4_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.4.0_all.deb
 ```
 
-4. Задать данные подключения:
+4. Открыть `Интеграции → UMEC MQTT v3`, ввести только HTTPS-адрес платформы,
+   например `https://iot.company.example`, и нажать «Продолжить».
+5. Открыть показанную страницу активации, сверить короткий код и подтвердить
+   подключение. Контроллер сам создаст закрытый ключ, получит сертификат и
+   подключится по mTLS. Код, OAuth-токены, CSR и ключ не выводятся в журнал.
 
-```bash
-wb-umec-mqtt-v3-agent-setup \
-  --host <profile-host> \
-  --port <profile-port> \
-  --tenant <profile-tenant> \
-  --device-id <platform-issued-v3-logical-device-id> \
-  --username <profile-mqtt-login> \
-  --password-stdin
-```
-
-5. Проверить сервис:
+6. Проверить сервис:
 
 ```bash
 systemctl status wb-umec-mqtt-v3-agent --no-pager
 journalctl -u wb-umec-mqtt-v3-agent --since "10 min ago" --no-pager
 ```
 
-6. Открыть в HomeUI раздел:
+7. Открыть в HomeUI раздел:
 
 ```text
 integrations/umec-mqtt-v3
@@ -59,11 +53,14 @@ integrations/umec-mqtt-v3
 к ней ведет компактная кнопка `Помощь` / `Help`; со страницы помощи можно
 вернуться к настройкам без выхода из HomeUI.
 
-## Что где настраивать
+## Диагностика и миграция
 
 ### В HomeUI
 
-HomeUI используется для публичных, не секретных параметров и выбора телеметрии.
+Ручные MQTT-поля сохранены для администраторской диагностики и совместимости
+при обновлении. Они не являются основным способом первоначального подключения
+и не ослабляют Device Flow: выданная им identity всегда использует mTLS,
+проверку имени, TLS 1.2+ и точные назначенные topics.
 
 | Поле | Что писать | Где взять |
 | --- | --- | --- |
@@ -112,8 +109,9 @@ OpenRemote Manager. После подтверждения provisioned root Hub a
 передает один connection profile: host, secure transport/port/path, tenant,
 выданный v3 logical device ID, MQTT login и secret.
 
-Self-service activation по коду/QR и автоматическая выдача credentials в этом
-релизе не реализованы. P0 follow-up: `docs/P0-SELF-SERVICE-PROVISIONING.md`.
+Локальный Reset удаляет только identity и незавершенное состояние контроллера.
+Он не означает отзыв сертификата на сервере; отзыв выполняется администратором
+платформы отдельно.
 
 На контроллере данные сверяются с локальным состоянием:
 

@@ -29,7 +29,11 @@ def test_homeui_extension_manifest_contract():
         "POST /controls/query",
         "PUT /config",
         "PUT /modules",
-        "PUT /controls",
+            "PUT /controls",
+            "GET /provisioning/status",
+            "POST /provisioning/start",
+            "POST /provisioning/retry",
+            "POST /provisioning/reset",
     }
 
 
@@ -65,7 +69,7 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     ru = set(re.findall(r"\n    ([a-zA-Z][a-zA-Z0-9]*):", js.split("  ru: {", 1)[1].split("\n  }", 1)[0]))
     assert en == ru
     assert "api/v3" not in js
-    assert "Authorization" not in js
+    assert "Authorization:" not in js
     assert "token" not in js.lower()
     assert "8088" not in js
     assert '"socket_path"' not in js
@@ -107,12 +111,9 @@ def test_help_bundle_has_localized_guide_and_safe_back_navigation():
         "выданный платформой логический v3 device ID",
         "materialize:device-identities",
         "wirenboard-wifi-publisher-runbook.md",
-        "wb-umec-mqtt-v3-agent-setup",
-        "--password-stdin",
-        "root-only 0600",
-        "What this page cannot do yet",
-        "Чего эта страница пока не умеет",
-        "P0-SELF-SERVICE-PROVISIONING.md",
+            "generates a local P-256 key",
+            "Reset and revocation boundary",
+            "Граница Reset и отзыва",
         "troubleConnection",
         "troubleAuth",
         "troubleInventory",
@@ -124,7 +125,7 @@ def test_help_bundle_has_localized_guide_and_safe_back_navigation():
     assert 'href="#/integrations/umec-mqtt-v3"' in js
     assert "context.api" not in js
     assert "window.location" not in js
-    assert "Authorization" not in js
+    assert "Authorization:" not in js
     assert "bearer" not in js.lower()
     assert "export default UmecHelpPage" in js
     assert "overflow-wrap:anywhere" in js
@@ -143,10 +144,10 @@ def test_help_bundle_rejects_misleading_self_service_and_identity_claims():
         "Используйте уникальный ID",
     ):
         assert forbidden not in js
-    assert "does not implement self-service activation from a code or QR" in js
-    assert "не реализованы self-service activation по коду или QR" in js
-    assert "cannot issue platform credentials automatically" in js
-    assert "автоматическая выдача platform credentials" in js
+    assert "approve the displayed Device Authorization code" in js
+    assert "подтвердите показанный Device Authorization код" in js
+    assert "controller securely obtains its own MQTT identity" in js
+    assert "контроллер безопасно получит собственную MQTT identity" in js
     assert "This is tooling, not a Manager screen" in js
     assert "Это tooling, а не экран Manager" in js
 

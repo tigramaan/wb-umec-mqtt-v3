@@ -1,0 +1,47 @@
+import pytest
+
+from umec_agent.provisioning_contracts import ContractError, normalize_origin, parse_discovery, parse_exchange, parse_oidc
+
+
+def discovery(origin="https://iot.example"):
+    return {"schema":"umec.iot.discovery.v1","issuer":origin+"/auth/realms/main",
+            "oauthClientId":"umec-mqtt-v3-device","scope":"umec-device-provisioning",
+            "activationUrl":origin+"/activate","provisioningApi":origin+"/api/v1/device-provisioning",
+            "mqtt":{"transport":"mqtts","host":"iot.example","port":8883}}
+
+
+@pytest.mark.parametrize("value", ["http://iot.example", "https://u:p@iot.example", "https://iot.example/x",
+                                    "https://iot.example?q=1", "https://iot.example/#x"])
+def test_origin_rejects_non_origin_input(value):
+    with pytest.raises(ContractError): normalize_origin(value)
+
+
+def test_default_https_port_is_normalized_and_contracts_are_same_origin():
+    doc = discovery("https://iot.example:443")
+    parsed = parse_discovery("https://iot.example", doc)
+    oidc = parse_oidc(parsed, {"issuer": doc["issuer"], "device_authorization_endpoint":
+        "https://iot.example/auth/realms/main/protocol/openid-connect/auth/device",
+        "token_endpoint":"https://iot.example/auth/realms/main/protocol/openid-connect/token"})
+    assert parsed.exchange_url.endswith("/api/v1/device-provisioning/exchange")
+    assert oidc.token_endpoint.startswith("https://iot.example/")
+
+
+def test_discovery_rejects_cross_origin_and_wrong_exact_api():
+    for field, value in [("issuer", "https://evil.example/auth"),
+                         ("provisioningApi", "https://iot.example/api/v1/device-provisioning/other")]:
+        doc = discovery(); doc[field] = value
+        with pytest.raises(ContractError): parse_discovery("https://iot.example", doc)
+
+
+def test_exchange_requires_exact_topics_and_assigned_identity():
+    d = parse_discovery("https://iot.example", discovery())
+    raw = {"schema":"umec.device-provisioning.exchange.v1","status":"pending_inventory","deviceId":"dev-1",
+           "mqtt":{"host":"iot.example","port":8883,"transport":"mqtts","clientId":"principal",
+                   "tenantId":"tenant-a","deviceId":"dev-1","d2pTopic":"tenant-a/dev-1/d2p","p2dTopic":"tenant-a/dev-1/p2d"},
+           "certificate":{"certificatePem":"-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----\n",
+                          "caCertificatePem":"-----BEGIN CERTIFICATE-----\nQg==\n-----END CERTIFICATE-----\n",
+                          "serial":"01","expiresInSeconds":3600,"expiresAt":"2030-01-01T00:00:00Z"}}
+    identity = parse_exchange(raw, d)
+    assert identity.device_id == "dev-1"
+    raw["mqtt"]["d2pTopic"] = "tenant-a/+/d2p"
+    with pytest.raises(ContractError): parse_exchange(raw, d)

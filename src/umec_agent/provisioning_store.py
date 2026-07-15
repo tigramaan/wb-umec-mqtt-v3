@@ -1,0 +1,121 @@
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import tempfile
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from .provisioning_contracts import ExchangeIdentity
+
+
+@dataclass(frozen=True)
+class PendingGrant:
+    origin: str
+    device_code: str
+    expires_at: float
+    interval: int
+
+
+class ProvisioningStore:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.pending_path = root / "pending.json"
+        self.active = root / "active"
+        self.candidate = root / "candidate"
+
+    def save_pending(self, pending: PendingGrant) -> None:
+        self._atomic_json(self.pending_path, asdict(pending), 0o600)
+
+    def load_pending(self, now: float) -> PendingGrant | None:
+        try:
+            raw = json.loads(self.pending_path.read_text(encoding="utf-8"))
+            pending = PendingGrant(**raw)
+        except (FileNotFoundError, ValueError, TypeError, json.JSONDecodeError):
+            self.clear_pending()
+            return None
+        if pending.expires_at <= now or pending.interval < 1:
+            self.clear_pending()
+            return None
+        return pending
+
+    def clear_pending(self) -> None:
+        try:
+            self.pending_path.unlink()
+        except FileNotFoundError:
+            pass
+
+    def prepare_key_and_csr(self) -> tuple[bytes, str]:
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.x509.oid import NameOID
+
+        key = ec.generate_private_key(ec.SECP256R1())
+        key_pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                    serialization.NoEncryption())
+        csr = x509.CertificateSigningRequestBuilder().subject_name(
+            x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "umec-device")])
+        ).sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM).decode("ascii")
+        return key_pem, csr
+
+    def install(self, identity: ExchangeIdentity, key_pem: bytes) -> None:
+        self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
+        tmp = Path(tempfile.mkdtemp(prefix=".identity-", dir=self.root))
+        try:
+            self._write_file(tmp / "private-key.pem", key_pem, 0o600)
+            self._write_file(tmp / "certificate.pem", identity.certificate_pem.encode(), 0o600)
+            self._write_file(tmp / "ca-certificate.pem", identity.ca_certificate_pem.encode(), 0o600)
+            self._write_file(tmp / "connection.json", json.dumps(asdict(identity), ensure_ascii=False,
+                                                                   separators=(",", ":")).encode(), 0o600)
+            self._fsync_dir(tmp)
+            backup = self.root / ".active.previous"
+            if backup.exists():
+                shutil.rmtree(backup)
+            if self.active.exists():
+                os.replace(self.active, backup)
+            try:
+                os.replace(tmp, self.active)
+                self._fsync_dir(self.root)
+            except Exception:
+                if backup.exists() and not self.active.exists():
+                    os.replace(backup, self.active)
+                raise
+            if backup.exists():
+                shutil.rmtree(backup)
+        finally:
+            if tmp.exists():
+                shutil.rmtree(tmp)
+
+    def reset_local(self) -> None:
+        self.clear_pending()
+        if self.active.exists():
+            shutil.rmtree(self.active)
+
+    def _atomic_json(self, path: Path, value: dict[str, Any], mode: int) -> None:
+        self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(value, fh, ensure_ascii=False, separators=(",", ":"))
+                fh.flush(); os.fsync(fh.fileno())
+            os.chmod(name, mode)
+            os.replace(name, path)
+            self._fsync_dir(path.parent)
+        finally:
+            try: os.unlink(name)
+            except FileNotFoundError: pass
+
+    @staticmethod
+    def _write_file(path: Path, data: bytes, mode: int) -> None:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data); fh.flush(); os.fsync(fh.fileno())
+
+    @staticmethod
+    def _fsync_dir(path: Path) -> None:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try: os.fsync(fd)
+        finally: os.close(fd)

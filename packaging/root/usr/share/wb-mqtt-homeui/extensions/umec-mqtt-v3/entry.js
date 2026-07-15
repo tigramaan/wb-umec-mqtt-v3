@@ -70,6 +70,8 @@ const messages = {
     valueAvailable: "Current value available",
     writeFailure: "Write failure",
     yes: "yes"
+    ,platformOrigin: "HTTPS platform address", continue: "Continue", activate: "Open activation page",
+    activationCode: "Activation code", resetLocal: "Reset local identity", provisioning: "Device activation"
   },
   ru: {
     access: "Через WirenBoard WebUI",
@@ -142,6 +144,8 @@ const messages = {
     valueAvailable: "Текущее значение получено",
     writeFailure: "Ошибка записи",
     yes: "да"
+    ,platformOrigin: "HTTPS-адрес платформы", continue: "Продолжить", activate: "Открыть страницу активации",
+    activationCode: "Код активации", resetLocal: "Удалить локальную identity", provisioning: "Активация устройства"
   }
 };
 
@@ -179,20 +183,23 @@ function mount(root, context) {
     loadingControls: false,
     messageKey: "",
     language: initialLanguage
+    ,provisioning: null
   };
   const t = (key) => messages[state.language][key] || messages.en[key] || key;
 
   root.innerHTML = `<style>${styles}</style><div class="umec-page"><p role="status">${escapeHtml(t("loading"))}</p></div>`;
 
   const load = async () => {
-    const [status, config, modules] = await Promise.all([
+    const [status, config, modules, provisioning] = await Promise.all([
       context.api.get("/status"),
       context.api.get("/config"),
-      context.api.get("/modules")
+      context.api.get("/modules"),
+      context.api.get("/provisioning/status")
     ]);
     state.status = status;
     state.config = config;
     state.modules = Array.isArray(modules.modules) ? modules.modules : [];
+    state.provisioning = provisioning;
     state.form = {
       platformHost: config.platform.host,
       platformPort: config.platform.port,
@@ -336,6 +343,15 @@ function mount(root, context) {
   </div>`;
 
   const renderDeviceView = () => {
+    if (state.provisioning && !["connected", "manual_configured"].includes(state.provisioning.state)) {
+      const p = state.provisioning;
+      return `<section class="umec-section"><div class="umec-heading"><h2>${escapeHtml(t("provisioning"))}</h2>${languageControl()}</div>
+        <p role="status">${escapeHtml(p.errorCode || p.state)}</p>
+        ${p.userCode ? `<div class="umec-grid">${field(t("activationCode"), p.userCode)}</div><a class="umec-button" target="_blank" rel="noopener noreferrer" href="${escapeHtml(p.verificationUriComplete)}">${escapeHtml(t("activate"))}</a>` : ""}
+        ${p.state === "unconfigured" ? `<form id="umec-provisioning-form"><label>${escapeHtml(t("platformOrigin"))}<input name="origin" type="url" required placeholder="https://iot.example"></label><button ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t("continue"))}</button></form>` : ""}
+        <button type="button" data-reset-provisioning ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t("resetLocal"))}</button>
+      </section>`;
+    }
     const visible = state.modules.filter((item) => {
       const needle = state.search.trim().toLowerCase();
       if (state.filter !== "all" && item.type !== state.filter) return false;
@@ -438,6 +454,18 @@ function mount(root, context) {
   };
 
   const bindDeviceHandlers = () => {
+    const provisionForm = root.querySelector("#umec-provisioning-form");
+    if (provisionForm) {
+      provisionForm.addEventListener("submit", async (event) => { event.preventDefault(); await context.api.post("/provisioning/start", {origin: provisionForm.elements.origin.value}); await load(); });
+      const reset = root.querySelector("[data-reset-provisioning]");
+      if (reset) reset.addEventListener("click", async () => { await context.api.post("/provisioning/reset", {}); await load(); });
+      return;
+    }
+    const provisioningReset = root.querySelector("[data-reset-provisioning]");
+    if (provisioningReset) {
+      provisioningReset.addEventListener("click", async () => { await context.api.post("/provisioning/reset", {}); await load(); });
+      return;
+    }
     root.querySelector("#umec-config-form").addEventListener("submit", saveConfig);
     root.querySelector("[name=search]").addEventListener("input", (event) => { state.search = event.target.value; render(); });
     root.querySelector("[name=filter]").addEventListener("change", (event) => { state.filter = event.target.value; render(); });
