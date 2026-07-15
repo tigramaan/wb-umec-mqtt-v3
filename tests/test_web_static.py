@@ -61,6 +61,9 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert "MQTT Port" not in js
     assert js.count('input(t("host")') == 1
     assert js.count('input(t("port")') == 1
+    assert "umec-diagnostics" in js
+    assert "connected_manual_or_imported" in js
+    assert "d2pAckMode" in js
     assert "export default UmecPage" in js
     assert 'context.api.post("/controls/query", { deviceId })' in js
     assert "/controls?deviceId" not in js
@@ -78,6 +81,8 @@ def test_internal_help_is_localized_and_safe():
     js = ENTRY.read_text(encoding="utf-8")
     assert "Platform administrator" in js
     assert "Администратор платформы" in js
+    assert "device or gateway" in js
+    assert "устройства или шлюза" in js
     assert "Reset and revocation" in js
     assert "Reset и отзыв" in js
 

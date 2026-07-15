@@ -72,13 +72,14 @@ const messages = {
     yes: "yes"
     ,platformOrigin: "HTTPS platform address", continue: "Continue", activate: "Open activation page",
     activationCode: "Activation code", resetLocal: "Reset local identity", provisioning: "Device activation",
-    mainTab: "Connection and devices", helpTab: "Help", helpTitle: "Connect this controller to UMEC MQTT v3",
-    helpIntro: "Enter one HTTPS platform address, approve the displayed Device Authorization code, and the controller securely obtains its own MQTT identity.",
-    helpIdentityTitle: "Controller and platform identity", helpIdentity: "The controller reports its physical WirenBoard identity. The platform binds it and issues the logical UMEC MQTT v3 device ID; do not invent that ID in HomeUI.",
-    helpOperatorTitle: "Controller operator", helpOperator: "Install the approved package, open this integration, complete device activation, select physical devices and their controls, then confirm that local and platform MQTT are connected.",
-    helpAdminTitle: "Platform administrator", helpAdmin: "Bind the reported controller identity to the intended tenant, issue a unique MQTT identity with exact per-device permissions, and verify the root Hub asset, child assets, current state, and history.",
-    helpResetTitle: "Reset and revocation", helpReset: "Local reset removes only the controller identity and pending state. The platform administrator must revoke the issued identity separately.",
-    provisioningUnavailable: "Device activation status is temporarily unavailable. Manual connection settings and devices remain available."
+    connectedManual: "Connected with an existing local profile", diagnostics: "Advanced diagnostics", authMode: "Authentication", passwordProfile: "Username/password", mtlsProfile: "Client certificate", d2pAck: "Telemetry ACK",
+    mainTab: "Connection and devices", helpTab: "Help", helpTitle: "Connect a device or gateway to UMEC MQTT v3",
+    helpIntro: "Enter one HTTPS platform address, approve the displayed Device Authorization code, and the device securely obtains its own MQTT identity.",
+    helpIdentityTitle: "Device and platform identity", helpIdentity: "This WirenBoard package reports the physical gateway identity. The platform binds it and issues the logical UMEC MQTT v3 device ID; do not invent that ID in HomeUI.",
+    helpOperatorTitle: "Operator", helpOperator: "Install the approved package, open this integration, complete device activation, select physical devices and their controls, then confirm that local and platform MQTT are connected.",
+    helpAdminTitle: "Platform administrator", helpAdmin: "Bind the reported device identity to the intended tenant, issue a unique MQTT identity with exact per-device permissions, and verify the root Hub asset, child assets, current state, and history.",
+    helpResetTitle: "Reset and revocation", helpReset: "Local reset removes only the local identity and pending state. The platform administrator must revoke the issued identity separately.",
+    provisioningUnavailable: "Device activation status is temporarily unavailable. Diagnostics and devices remain available."
   },
   ru: {
     access: "Через WirenBoard WebUI",
@@ -153,13 +154,14 @@ const messages = {
     yes: "да"
     ,platformOrigin: "HTTPS-адрес платформы", continue: "Продолжить", activate: "Открыть страницу активации",
     activationCode: "Код активации", resetLocal: "Удалить локальную identity", provisioning: "Активация устройства",
-    mainTab: "Подключение и устройства", helpTab: "Помощь", helpTitle: "Подключение контроллера к UMEC MQTT v3",
-    helpIntro: "Введите один HTTPS-адрес платформы и подтвердите показанный Device Authorization код: контроллер безопасно получит собственную MQTT identity.",
-    helpIdentityTitle: "Идентичность контроллера и платформы", helpIdentity: "Контроллер сообщает физическую идентичность WirenBoard. Платформа связывает её и выдаёт логический UMEC MQTT v3 device ID; не придумывайте этот ID в HomeUI.",
-    helpOperatorTitle: "Оператор контроллера", helpOperator: "Установите утверждённый пакет, откройте эту интеграцию, выполните активацию, выберите физические устройства и каналы, затем проверьте подключение local и platform MQTT.",
-    helpAdminTitle: "Администратор платформы", helpAdmin: "Привяжите identity контроллера к нужному tenant, выдайте уникальную MQTT identity с точными правами устройства и проверьте root Hub asset, дочерние assets, текущее состояние и историю.",
-    helpResetTitle: "Reset и отзыв", helpReset: "Локальный reset удаляет только identity контроллера и pending state. Выданную identity отдельно отзывает администратор платформы.",
-    provisioningUnavailable: "Статус активации временно недоступен. Ручные настройки подключения и устройства остаются доступны."
+    connectedManual: "Подключено существующим локальным профилем", diagnostics: "Расширенная диагностика", authMode: "Аутентификация", passwordProfile: "Логин/пароль", mtlsProfile: "Клиентский сертификат", d2pAck: "ACK телеметрии",
+    mainTab: "Подключение и устройства", helpTab: "Помощь", helpTitle: "Подключение устройства или шлюза к UMEC MQTT v3",
+    helpIntro: "Введите один HTTPS-адрес платформы и подтвердите показанный Device Authorization код: устройство безопасно получит собственную MQTT identity.",
+    helpIdentityTitle: "Идентичность устройства и платформы", helpIdentity: "Этот пакет WirenBoard сообщает физическую идентичность шлюза. Платформа связывает её и выдаёт логический UMEC MQTT v3 device ID; не придумывайте этот ID в HomeUI.",
+    helpOperatorTitle: "Оператор", helpOperator: "Установите утверждённый пакет, откройте эту интеграцию, выполните активацию, выберите физические устройства и каналы, затем проверьте подключение local и platform MQTT.",
+    helpAdminTitle: "Администратор платформы", helpAdmin: "Привяжите identity устройства к нужному tenant, выдайте уникальную MQTT identity с точными правами устройства и проверьте root Hub asset, дочерние assets, текущее состояние и историю.",
+    helpResetTitle: "Reset и отзыв", helpReset: "Локальный reset удаляет только локальную identity и pending state. Выданную identity отдельно отзывает администратор платформы.",
+    provisioningUnavailable: "Статус активации временно недоступен. Диагностика и устройства остаются доступны."
   }
 };
 
@@ -380,12 +382,8 @@ function mount(root, context) {
 
   const renderDeviceView = () => {
     const p = state.provisioning;
-    const provisioningPanel = p && !["connected", "manual_configured"].includes(p.state) ? `<section class="umec-section"><h3>${escapeHtml(t("provisioning"))}</h3>
-        <p role="status">${escapeHtml(p.errorCode || p.state)}</p>
-        ${p.userCode ? `<div class="umec-grid">${field(t("activationCode"), p.userCode)}</div><a class="umec-button" target="_blank" rel="noopener noreferrer" href="${escapeHtml(p.verificationUriComplete)}">${escapeHtml(t("activate"))}</a>` : ""}
-        ${p.state === "unconfigured" ? `<form id="umec-provisioning-form"><label>${escapeHtml(t("platformOrigin"))}<input name="origin" type="url" required placeholder="https://iot.example"></label><button ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t("continue"))}</button></form>` : ""}
-        <button type="button" data-reset-provisioning ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t("resetLocal"))}</button>
-      </section>` : (state.provisioningUnavailable ? `<p class="umec-readonly" role="status">${escapeHtml(t("provisioningUnavailable"))}</p>` : "");
+    const provisioningPanel = provisioningStatusPanel(p, state, t, context);
+    const authMode = state.config.platform.mtls_configured ? t("mtlsProfile") : t("passwordProfile");
     const visible = state.modules.filter((item) => {
       const needle = state.search.trim().toLowerCase();
       if (state.filter !== "all" && item.type !== state.filter) return false;
@@ -401,25 +399,29 @@ function mount(root, context) {
           ${field(t("deviceId"), state.config.platform.device_id)}
           ${field(t("tls"), state.config.platform.tls ? t("yes") : t("no"))}
           ${field(t("transport"), state.config.platform.transport === "websocket" ? t("secureWebsocket") : t("secureTcp"))}
-          ${field(t("protocolVersion"), state.config.platform.protocol_version)}
-          ${field(t("mtls"), state.config.platform.mtls_configured ? t("configured") : t("notConfigured"))}
+          ${field(t("authMode"), authMode)}
+          ${field(t("d2pAck"), state.status.d2pAckMode ? t("yes") : t("no"))}
           ${field(t("status"), `${state.status.moduleCount || 0}/${state.status.discoveredModuleCount || 0}`)}
         </div>
       </section>
       ${provisioningPanel}
-      <form class="umec-section" id="umec-config-form">
-        <h3>${escapeHtml(t("connection"))}</h3>
-        <div class="umec-form-grid">
-          ${input(t("host"), "platformHost", state.form.platformHost, context.isAdmin)}
-          ${input(t("port"), "platformPort", state.form.platformPort, context.isAdmin, "number")}
-          ${input(t("tenant"), "tenant", state.form.tenant, context.isAdmin)}
-          ${input(t("deviceId"), "deviceId", state.form.deviceId, context.isAdmin)}
-          ${selectInput(t("transport"), "transport", [["tcp", t("secureTcp")], ["websocket", t("secureWebsocket")]], state.form.transport, context.isAdmin)}
-          ${selectInput(t("protocolVersion"), "protocolVersion", [["3.1.1", "3.1.1"], ["5.0", "5.0"]], state.form.protocolVersion, context.isAdmin)}
-          ${state.form.transport === "websocket" ? input(t("websocketPath"), "websocketPath", state.form.websocketPath, context.isAdmin) : ""}
-        </div>
-        <button type="submit" ${!context.isAdmin || state.saving ? "disabled" : ""}>${escapeHtml(state.saving ? t("loading") : t("save"))}</button>
-      </form>
+      <details class="umec-section umec-diagnostics">
+        <summary>${escapeHtml(t("diagnostics"))}</summary>
+        <form id="umec-config-form">
+          <h3>${escapeHtml(t("connection"))}</h3>
+          <div class="umec-form-grid">
+            ${input(t("host"), "platformHost", state.form.platformHost, context.isAdmin)}
+            ${input(t("port"), "platformPort", state.form.platformPort, context.isAdmin, "number")}
+            ${input(t("tenant"), "tenant", state.form.tenant, context.isAdmin)}
+            ${input(t("deviceId"), "deviceId", state.form.deviceId, context.isAdmin)}
+            ${selectInput(t("transport"), "transport", [["tcp", t("secureTcp")], ["websocket", t("secureWebsocket")]], state.form.transport, context.isAdmin)}
+            ${selectInput(t("protocolVersion"), "protocolVersion", [["3.1.1", "3.1.1"], ["5.0", "5.0"]], state.form.protocolVersion, context.isAdmin)}
+            ${state.form.transport === "websocket" ? input(t("websocketPath"), "websocketPath", state.form.websocketPath, context.isAdmin) : ""}
+            ${field(t("mtls"), state.config.platform.mtls_configured ? t("configured") : t("notConfigured"))}
+          </div>
+          <button type="submit" ${!context.isAdmin || state.saving ? "disabled" : ""}>${escapeHtml(state.saving ? t("loading") : t("save"))}</button>
+        </form>
+      </details>
       <section class="umec-section">
         <div class="umec-toolbar">
           <label class="umec-visually-hidden" for="umec-device-search">${escapeHtml(t("search"))}</label>
@@ -539,6 +541,22 @@ function mount(root, context) {
   load().catch((_error) => {
     root.querySelector(".umec-page").innerHTML = `<p role="alert">${escapeHtml(t("requestFailed"))}</p>`;
   });
+}
+
+function provisioningStatusPanel(p, state, t, context) {
+  if (state.provisioningUnavailable) return `<p class="umec-readonly" role="status">${escapeHtml(t("provisioningUnavailable"))}</p>`;
+  if (!p) return "";
+  const statusText = p.state === "connected_manual_or_imported" ? t("connectedManual") : (p.errorCode || p.state);
+  const form = p.state === "unconfigured"
+    ? `<form id="umec-provisioning-form"><label>${escapeHtml(t("platformOrigin"))}<input name="origin" type="url" required placeholder="https://iot.example"></label><button ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t("continue"))}</button></form>`
+    : "";
+  const activation = p.userCode
+    ? `<div class="umec-grid">${field(t("activationCode"), p.userCode)}</div><a class="umec-button" target="_blank" rel="noopener noreferrer" href="${escapeHtml(p.verificationUriComplete)}">${escapeHtml(t("activate"))}</a>`
+    : "";
+  return `<section class="umec-section"><h3>${escapeHtml(t("provisioning"))}</h3>
+    <p role="status">${escapeHtml(statusText)}</p>${activation}${form}
+    <button type="button" data-reset-provisioning ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t("resetLocal"))}</button>
+  </section>`;
 }
 
 function readConfigForm(root, target) {

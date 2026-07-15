@@ -57,6 +57,21 @@ class UmecHomeUiSocketServer:
         with self._lock:
             return Path(self.config.web.socket_path)
 
+    def provisioning_status(self) -> dict[str, Any]:
+        payload = self.provisioning.public_status() if self.provisioning else {"state": "manual_configured"}
+        if payload.get("state") == "unconfigured":
+            status = self.status_provider()
+            if status.get("platformMqttConnected") and (self.config.platform.username or self.config.platform.mtls_configured):
+                return {
+                    "state": "connected_manual_or_imported",
+                    "errorCode": None,
+                    "userCode": None,
+                    "verificationUriComplete": None,
+                    "activationUrl": None,
+                    "expiresAt": None,
+                }
+        return payload
+
     def start(self) -> None:
         with self._lock:
             if self._httpd is not None or not self.config.web.enabled:
@@ -116,8 +131,7 @@ class UmecHomeUiSocketServer:
                     self._send_json(HTTPStatus.OK, outer.extension_status(), no_store=True)
                     return
                 if path in {"/provisioning/status", "/provisioning-status"}:
-                    payload = outer.provisioning.public_status() if outer.provisioning else {"state": "manual_configured"}
-                    self._send_json(HTTPStatus.OK, payload, no_store=True)
+                    self._send_json(HTTPStatus.OK, outer.provisioning_status(), no_store=True)
                     return
                 if path == "/config":
                     with outer._lock:

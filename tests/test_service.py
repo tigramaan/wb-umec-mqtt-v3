@@ -396,8 +396,12 @@ def test_connection_profile_update_rebuilds_running_platform_client(monkeypatch)
         transport="websocket", protocol_version="5.0", websocket_path="/mqtt",
     ))
 
+    svc.state.pending_requests[10] = "state"
+
     svc._config_updated(updated)
 
+    assert svc.state.pending_requests == {}
+    assert svc.state.initial_inventory_acked is False
     assert old.disconnected is True
     assert old.looping is False
     assert svc.platform_client is not old
@@ -728,6 +732,37 @@ def test_ack_disabled_processes_without_response_and_ack_config_state_changes():
     assert json.loads(svc.platform_client.published[-1][1])["id"] == 5
 
 
+def test_manual_profile_does_not_create_d2p_pending_requests():
+    svc = service()
+    seed_relay(svc)
+
+    svc._publish_inventory()
+    svc._publish_state(mode=1)
+
+    payloads = platform_payloads(svc)
+    assert [payload["method"] for payload in payloads] == ["inventory", "state"]
+    assert "id" not in payloads[0]
+    assert "id" not in payloads[1]
+    assert payloads[0]["params"]["ack"] == {"enabled": 0}
+    assert svc.state.pending_requests == {}
+    assert svc.runtime_status()["d2pAckMode"] == 0
+
+
+def test_provisioned_profile_tracks_d2p_pending_until_response():
+    svc = service()
+    svc.config = replace(svc.config, platform=replace(svc.config.platform, provisioned=True))
+    seed_relay(svc)
+
+    svc._publish_inventory()
+
+    payload = platform_payloads(svc)[0]
+    assert payload["method"] == "inventory"
+    assert isinstance(payload["id"], int)
+    assert payload["params"]["ack"] == {"enabled": 1}
+    assert list(svc.state.pending_requests.values()) == ["inventory"]
+    assert svc.runtime_status()["d2pAckMode"] == 1
+
+
 def test_pending_d2p_response_correlation_and_bounded_store():
     svc = service(max_pending_requests=2)
     svc._publish_d2p({"jsonrpc": "2.0", "id": 1, "method": "inventory", "params": {}}, kind="inventory")
@@ -835,7 +870,6 @@ def test_retained_error_only_startup_publishes_exact_authoritative_wire_state(mo
     expected = {
         "jsonrpc": "2.0",
         "method": "state",
-        "id": 901,
         "params": {
             "mode": 1,
             "timestamp": 400,

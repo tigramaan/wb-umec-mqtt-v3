@@ -23,7 +23,7 @@ def config(socket_path):
     )
 
 
-def start_server(tmp_path, provisioning=None):
+def start_server(tmp_path, provisioning=None, platform_connected=False):
     socket_path = Path("/run/user") / str(os.getuid()) / f"wb-umec-mqtt-v3-test-{os.getpid()}-{tmp_path.name}" / "homeui.sock"
     holder = {}
 
@@ -50,11 +50,12 @@ def start_server(tmp_path, provisioning=None):
         secret_path=tmp_path / "secret.json",
         status_provider=lambda: {
             "localMqttConnected": True,
-            "platformMqttConnected": False,
+            "platformMqttConnected": platform_connected,
             "localMqttStatus": "connected",
-            "platformMqttStatus": "disconnected",
+            "platformMqttStatus": "connected" if platform_connected else "disconnected",
             "rootOnline": True,
             "ackMode": 1,
+            "d2pAckMode": 0,
             "pendingRequestCount": 0,
             "lastError": "redacted",
         },
@@ -140,6 +141,20 @@ def request(
     header_blob, body_blob = data.split(b"\r\n\r\n", 1)
     status = int(header_blob.split(b" ", 2)[1])
     return status, json.loads(body_blob.decode("utf-8"))
+
+
+
+
+def test_provisioning_status_derives_connected_existing_profile(tmp_path):
+    provisioning = FakeProvisioning()
+    server = start_server(tmp_path, provisioning, platform_connected=True)
+    try:
+        status, payload = request(server, "/provisioning-status")
+        assert status == 200
+        assert payload["state"] == "connected_manual_or_imported"
+        assert payload["userCode"] is None
+    finally:
+        server.stop()
 
 
 def test_socket_api_requires_homeui_context_and_redacts(tmp_path):

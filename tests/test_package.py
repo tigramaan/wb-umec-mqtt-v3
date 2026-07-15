@@ -282,6 +282,7 @@ def test_postinst_first_install_enables_reloads_and_starts(tmp_path):
         "deb-systemd-helper <enable> <wb-umec-mqtt-v3-agent.service>",
         "systemctl <--system> <daemon-reload>",
         "deb-systemd-invoke <start> <wb-umec-mqtt-v3-agent.service>",
+        "deb-systemd-invoke <restart> <wb-homeui-backend.service>",
         "rm <-rf> </usr/lib/python3/dist-packages/umec_agent/__pycache__>",
     ]
 
@@ -293,6 +294,7 @@ def test_postinst_upgrade_reloads_and_restarts_enabled_service(tmp_path):
     assert "deb-systemd-helper <enable> <wb-umec-mqtt-v3-agent.service>" in commands
     assert "systemctl <--system> <daemon-reload>" in commands
     assert "deb-systemd-invoke <restart> <wb-umec-mqtt-v3-agent.service>" in commands
+    assert "deb-systemd-invoke <restart> <wb-homeui-backend.service>" in commands
     assert not any("<start>" in command for command in commands)
 
 
@@ -304,6 +306,7 @@ def test_postinst_upgrade_preserves_disabled_or_masked_policy(tmp_path):
     assert not any("<enable>" in command for command in commands)
     # deb-systemd-invoke applies policy-rc.d and skips a disabled/masked inactive unit.
     assert "deb-systemd-invoke <restart> <wb-umec-mqtt-v3-agent.service>" in commands
+    assert "deb-systemd-invoke <restart> <wb-homeui-backend.service>" in commands
 
 
 def test_postinst_without_systemctl_is_nonfatal_and_does_not_invoke_service(tmp_path):
@@ -326,6 +329,7 @@ def test_postinst_service_management_failures_are_nonfatal(tmp_path):
     assert "deb-systemd-helper <enable> <wb-umec-mqtt-v3-agent.service>" in commands
     assert "systemctl <--system> <daemon-reload>" in commands
     assert "deb-systemd-invoke <start> <wb-umec-mqtt-v3-agent.service>" in commands
+    assert "deb-systemd-invoke <restart> <wb-homeui-backend.service>" in commands
     assert commands[-1] == "rm <-rf> </usr/lib/python3/dist-packages/umec_agent/__pycache__>"
 
 

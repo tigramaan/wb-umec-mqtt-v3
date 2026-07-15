@@ -2,6 +2,7 @@
 set -e
 
 unit=wb-umec-mqtt-v3-agent.service
+homeui_unit=wb-homeui-backend.service
 
 if [ "$1" = "configure" ]; then
   if command -v getent >/dev/null 2>&1 && command -v addgroup >/dev/null 2>&1 && command -v adduser >/dev/null 2>&1; then
@@ -41,6 +42,10 @@ if [ "$1" = "configure" ]; then
         action=start
       fi
       deb-systemd-invoke "$action" "$unit" >/dev/null || true
+      # HomeUI discovers extension manifests at backend startup. Reload it after
+      # package changes so the integration route and proxy aliases are visible
+      # immediately after install or upgrade.
+      deb-systemd-invoke restart "$homeui_unit" >/dev/null || true
     fi
   fi
 fi

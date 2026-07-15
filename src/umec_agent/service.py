@@ -477,7 +477,7 @@ class UmecAgentService:
         with self.lock:
             inventory_generation = self.state.inventory_generation
             snapshot_revision = self.snapshot.inventory_revision
-            ack_enabled = 1 if self.config.platform.provisioned else self.state.ack_enabled
+            ack_enabled = self._d2p_ack_enabled_locked()
             message_id = self.ids.next() if ack_enabled else None
             message = build_inventory(
                 self.config,
@@ -501,7 +501,8 @@ class UmecAgentService:
         with self.lock:
             state_generation = self.state.state_generation
             full_state_generation = self.state.full_state_generation
-            message_id = self.ids.next() if self.state.ack_enabled else None
+            d2p_ack_enabled = self._d2p_ack_enabled_locked()
+            message_id = self.ids.next() if d2p_ack_enabled else None
             candidate_tracker = self.tracker.clone()
             message = build_state(
                 self.config,
@@ -544,6 +545,14 @@ class UmecAgentService:
             json.dumps(module_ids, ensure_ascii=True, separators=(",", ":")),
         )
         return True
+
+    def _d2p_ack_enabled_locked(self) -> int:
+        # The password/WSS compatibility profile currently used by manually
+        # configured controllers does not guarantee platform JSON-RPC responses
+        # for telemetry requests. Keep P2D command ACKs independent and only
+        # create D2P pending state for managed Device Flow identities where the
+        # first inventory ACK is part of the provisioning contract.
+        return 1 if self.config.platform.provisioned else 0
 
     def _state_diagnostic_locked(
         self,
@@ -657,6 +666,7 @@ class UmecAgentService:
                 "platformMqttStatus": self.state.platform_status,
                 "rootOnline": self.state.local_connected,
                 "ackMode": self.state.ack_enabled,
+                "d2pAckMode": self._d2p_ack_enabled_locked(),
                 "lastInventoryTs": self.state.last_inventory_ts or None,
                 "lastStateTs": self.state.last_state_ts or None,
                 "lastStateMode": self.state.last_state_mode,
@@ -711,6 +721,8 @@ class UmecAgentService:
                 self.platform_client = new_platform_client
                 self.state.platform_connected = False
                 self.state.platform_status = "connecting" if self._running else "disconnected"
+                self.state.pending_requests.clear()
+                self.state.initial_inventory_acked = False
                 new_platform_client = self.platform_client
         if new_platform_client is not None:
             if old_platform_client is not None:
