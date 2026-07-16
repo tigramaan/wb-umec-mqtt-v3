@@ -25,18 +25,28 @@
     }
 
     const root = document.getElementById("umec-root");
-    const component = UmecPage({
-      isAdmin: true,
-      api: {
-        get: (path) => request("GET", path),
-        post: (path, body) => request("POST", path, body),
-        put: (path, body) => request("PUT", path, body)
+    const start = async () => {
+      let context;
+      try {
+        context = await request("GET", "/context");
+      } catch (_error) {
+        root.textContent = "Authorization context is unavailable.";
+        return;
       }
-    });
-    if (component && typeof component.ref === "function") {
-      root.className = component.props && component.props.className || "umec-extension-root";
-      component.ref(root);
-    }
+      const component = UmecPage({
+        isAdmin: context && context.can_mutate === true,
+        api: {
+          get: (path) => request("GET", path),
+          post: (path, body) => request("POST", path, body),
+          put: (path, body) => request("PUT", path, body)
+        }
+      });
+      if (component && typeof component.ref === "function") {
+        root.className = component.props && component.props.className || "umec-extension-root";
+        component.ref(root);
+      }
+    };
+    start();
   </script>
 </body>
 </html>

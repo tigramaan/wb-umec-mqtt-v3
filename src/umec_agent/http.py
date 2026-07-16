@@ -127,6 +127,13 @@ class UmecHomeUiSocketServer:
                 role = self._verified_role()
                 if role is None:
                     return
+                if path == "/context":
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {"role": role, "can_mutate": role == "admin"},
+                        no_store=True,
+                    )
+                    return
                 if path == "/status":
                     self._send_json(HTTPStatus.OK, outer.extension_status(), no_store=True)
                     return
@@ -249,9 +256,6 @@ class UmecHomeUiSocketServer:
                     return None
                 role = self.headers.get("X-Homeui-User-Role")
                 if role not in ROLES:
-                    fallback = self.headers.get("X-Homeui-User-Role-Fallback")
-                    if fallback == "admin":
-                        return "admin"
                     self._send_error(HTTPStatus.UNAUTHORIZED, "missing_homeui_context", "HomeUI role is required")
                     return None
                 return role

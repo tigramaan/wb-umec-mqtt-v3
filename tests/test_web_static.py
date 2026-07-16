@@ -28,7 +28,9 @@ def test_homeui_208_custom_menu_and_nginx_contract():
     assert 'import UmecPage from "./entry.js"' in html
     assert 'const apiBase = "/api/integrations/umec-mqtt-v3"' in html
     assert '/auth/who_am_i' not in html
-    assert 'isAdmin: true' in html
+    assert 'request("GET", "/context")' in html
+    assert 'isAdmin: context && context.can_mutate === true' in html
+    assert 'isAdmin: true' not in html
     assert "8088" not in html
     assert "bearer" not in html.lower()
 
@@ -38,45 +40,34 @@ def test_homeui_208_custom_menu_and_nginx_contract():
     assert 'set $required_user_type "user";' in conf
     assert "auth_request /auth/check;" in conf
     assert "auth_request_set $umec_homeui_user_role $sent_http_wb_user_type;" in conf
+    assert 'if ($umec_homeui_user_role = "")' in conf
+    assert "return 401;" in conf
     assert 'proxy_set_header X-Homeui-Extension-Id "umec-mqtt-v3";' in conf
     assert "proxy_set_header X-Homeui-User-Role $umec_homeui_user_role;" in conf
     assert "proxy_pass http://unix:/run/wb-umec-mqtt-v3-agent/homeui.sock:/;" in conf
-    assert "/integrations/umec-mqtt-v3/homeui-bridge.js" in conf
+    assert "X-Homeui-User-Role-Fallback" not in conf
+    assert "sub_filter" not in conf
+    assert "homeui-bridge.js" not in conf
+    assert "$http_x_homeui_user_role" not in conf
 
 
-def test_homeui_has_one_standalone_page_and_no_extension_manifest():
+def test_homeui_static_artifacts_have_no_admin_fallback():
+    artifacts = [path for path in ENTRY.parent.rglob("*") if path.is_file()]
+    contents = "\n".join(path.read_text(encoding="utf-8") for path in artifacts)
+    for forbidden in (
+        "isAdmin: true",
+        "X-Homeui-User-Role-Fallback",
+        "homeui-bridge.js",
+    ):
+        assert forbidden not in contents
+
+
+def test_homeui_has_one_standalone_page_without_unsupported_dom_bridge():
     manifest_dir = Path("packaging/root/usr/share/wb-mqtt-homeui/extensions.d")
     assert not (manifest_dir / "umec-mqtt-v3.json").exists()
     assert not ENTRY.with_name("help.js").exists()
     assert INDEX.exists()
-    assert HOMEUI_BRIDGE.exists()
-
-
-def test_homeui_bridge_embeds_custom_menu_inside_stock_shell():
-    js = HOMEUI_BRIDGE.read_text(encoding="utf-8")
-    assert '"#!/integrations/umec-mqtt-v3"' in js
-    assert '"#!/integrations/umec-mqtt-v3/"' in js
-    assert 'document.addEventListener("click"' in js
-    assert 'event.stopImmediatePropagation()' in js
-    assert 'document.querySelector(".wrapper-content")' in js
-    assert 'host.className = "page-container umec-homeui-embedded"' in js
-    assert 'style.setProperty("display", "none", "important")' in js
-    assert 'target.parentElement !== wrapper' in js
-    assert 'umec-homeui-bridge-style' in js
-    assert 'host.style.width = "100%"' in js
-    assert 'root.style.width = "100%"' in js
-    assert 'closeMobileNavigation()' in js
-    assert 'suppressNavigationRestore' in js
-    assert 'document.querySelector("button.navigation-mobileButton")' in js
-    assert 'style.display === "none"' in js
-    assert '__umecHomeUiBridge' not in js
-    assert 'await import("/integrations/umec-mqtt-v3/entry.js")' in js
-    assert 'module.default({' in js
-    assert 'restoreHomeUiContent()' in js
-    assert 'window.location.assign("/integrations/umec-mqtt-v3/")' in js
-    assert 'window.history.replaceState' not in js
-    assert 'eval(' not in js
-    assert 'token' not in js.lower()
+    assert not HOMEUI_BRIDGE.exists()
 
 
 def test_extension_bundle_i18n_payload_and_no_legacy_terms():

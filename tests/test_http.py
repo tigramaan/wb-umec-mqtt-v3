@@ -198,7 +198,12 @@ def test_socket_api_requires_homeui_context_and_redacts(tmp_path):
         assert payload["error"]["code"] == "missing_homeui_context"
 
         status, payload = request(server, "/status", role=None, role_fallback="admin")
-        assert status == 200
+        assert status == 401
+        assert payload["error"]["code"] == "missing_homeui_context"
+
+        status, payload = request(server, "/status", role="administrator")
+        assert status == 401
+        assert payload["error"]["code"] == "missing_homeui_context"
 
         status, payload = request(server, "/status", extension_id="other", role_fallback="admin")
         assert status == 401
@@ -228,6 +233,15 @@ def test_socket_api_requires_homeui_context_and_redacts(tmp_path):
         status, payload = request(server, "/status", role="user")
         assert status == 200
         assert payload["config"] == request(server, "/config", role="user")[1]
+
+        status, payload = request(server, "/context", role="operator")
+        assert status == 200
+        assert payload == {"role": "operator", "can_mutate": False}
+        assert "secret" not in json.dumps(payload).lower()
+
+        status, payload = request(server, "/context", role="admin")
+        assert status == 200
+        assert payload == {"role": "admin", "can_mutate": True}
 
         status, payload = request(server, "/modules", role="user")
         assert status == 200
