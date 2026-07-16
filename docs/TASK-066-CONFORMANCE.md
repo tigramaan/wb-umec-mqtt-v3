@@ -19,7 +19,10 @@ deploy, restart, or mutate controller, MQTT, or OpenRemote state.
   the agent keeps the same method-level guards for status, config, modules,
   activation and local identity reset endpoints.
 - Non-GET requests require HomeUI `admin` role. Reads require HomeUI context.
-  WB-2606 systems without configured HomeUI users do not emit `Wb-User-Type`;
+  WB-2606 systems without configured HomeUI users are intentionally open; the
+  compatible HomeUI backend supplies their effective `admin` role to the
+  same-origin extension proxy. Once users exist, only the verified session or
+  configured autologin user supplies the role.
   the nginx include marks that stock open-access mode as admin through an explicit
   fallback header while keeping the Unix-socket trust boundary.
 - The socket trust boundary is Linux file permissions plus HomeUI backend
