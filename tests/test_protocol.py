@@ -463,6 +463,24 @@ def test_numeric_changes_are_coalesced_for_five_seconds_then_heartbeat_at_sixty_
     assert heartbeat["params"]["timestamp"] == 165
 
 
+def test_numeric_threshold_suppresses_small_changes_but_keeps_heartbeat():
+    snap = WirenBoardSnapshot()
+    snap.update_topic("/devices/wb-msw-v4_137/meta/driver", "modbus")
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/type", "temperature")
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "20")
+    cfg = config(control_policy=selective_policy(Temperature={"heartbeat_sec": 60, "threshold": 1.0}))
+    tracker = StateTracker()
+
+    build_state(cfg, snap, message_id=1, mode=1, tracker=tracker, now=100)
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "20.9")
+    assert build_state(cfg, snap, message_id=2, mode=0, tracker=tracker, now=106)["params"]["modules"] == []
+    snap.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "21.0")
+    emitted = build_state(cfg, snap, message_id=3, mode=0, tracker=tracker, now=111)
+    assert emitted["params"]["modules"][0]["sensors"] == [{"code": "temperature", "number": 21.0}]
+    assert build_state(cfg, snap, message_id=4, mode=0, tracker=tracker, now=170)["params"]["modules"] == []
+    assert build_state(cfg, snap, message_id=5, mode=0, tracker=tracker, now=171)["params"]["modules"][0]["sensors"] == [{"code": "temperature", "number": 21.0}]
+
+
 def test_boolean_and_text_controls_emit_on_exact_change_and_heartbeat_without_threshold_metadata():
     snap = WirenBoardSnapshot()
     snap.update_topic("/devices/wb-msw-v4_137/meta/driver", "modbus")

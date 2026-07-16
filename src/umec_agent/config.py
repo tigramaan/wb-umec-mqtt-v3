@@ -73,6 +73,7 @@ class ModulePolicy:
 class ControlPolicyEntry:
     selected: bool | None = None
     heartbeat_sec: int | None = None
+    threshold: float | None = None
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,10 @@ class ControlPolicy:
     def heartbeat_sec(self, device_id: str, control_id: str) -> int:
         heartbeat = self.entry(device_id, control_id).heartbeat_sec
         return self.default_heartbeat_sec if heartbeat is None else heartbeat
+
+    def threshold(self, device_id: str, control_id: str) -> float:
+        threshold = self.entry(device_id, control_id).threshold
+        return 0.0 if threshold is None else threshold
 
 @dataclass(frozen=True)
 class AgentConfig:
@@ -546,16 +551,16 @@ def _control_policy(raw: dict[str, Any]) -> ControlPolicy:
             heartbeat = entry_raw.get("heartbeat_sec")
             if heartbeat is not None:
                 heartbeat = _positive_int(heartbeat, f"control_policy {device_id}/{control_id} heartbeat_sec", 86400)
-            # threshold was exposed by an older UI but has no platform contract.
-            # Validate it only so existing public configuration migrates safely.
-            if "threshold" in entry_raw:
-                _non_negative_finite_number(
-                    entry_raw["threshold"],
+            threshold = entry_raw.get("threshold")
+            if threshold is not None:
+                threshold = _non_negative_finite_number(
+                    threshold,
                     f"control_policy {device_id}/{control_id} threshold",
                 )
             controls[control_id] = ControlPolicyEntry(
                 selected=selected,
                 heartbeat_sec=heartbeat,
+                threshold=threshold,
             )
             entry_count += 1
             if entry_count > MAX_CONTROL_POLICY_ENTRIES:
@@ -588,6 +593,8 @@ def _control_policy_payload(policy: ControlPolicy) -> dict[str, Any]:
                 entry_payload["selected"] = entry.selected
             if entry.heartbeat_sec is not None:
                 entry_payload["heartbeat_sec"] = entry.heartbeat_sec
+            if entry.threshold is not None:
+                entry_payload["threshold"] = entry.threshold
             if entry_payload:
                 device_payload[control_id] = entry_payload
         if device_payload:

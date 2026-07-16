@@ -357,7 +357,9 @@ def _should_send_value(
     previous = tracker.sent_values.get(key)
     changed = previous != value
     if control.schema_type == "number" and previous is not None:
-        changed = value != previous and (
+        threshold = config.control_policy.threshold(module_id, control.control_id)
+        difference = abs(float(value) - float(previous))
+        changed = (difference > 0.0 if threshold == 0.0 else difference >= threshold) and (
             now - tracker.sent_at.get(key, 0.0) >= config.control_policy.default_numeric_min_interval_sec
         )
     heartbeat = now - tracker.sent_at.get(key, 0.0) >= config.control_policy.heartbeat_sec(

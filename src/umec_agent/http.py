@@ -456,6 +456,7 @@ class UmecHomeUiSocketServer:
                 control_policy=ControlPolicy(
                     default_selected=self.config.control_policy.default_selected,
                     default_heartbeat_sec=self.config.control_policy.default_heartbeat_sec,
+                    default_numeric_min_interval_sec=self.config.control_policy.default_numeric_min_interval_sec,
                     devices=dict(sorted(devices.items())),
                 ),
             )
