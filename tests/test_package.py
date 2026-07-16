@@ -244,6 +244,15 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3-help.json" not in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/help.js" not in data_members
+    agent_service_text = _control_member_text(
+        members["data.tar.gz"],
+        "usr/lib/python3/dist-packages/umec_agent/service.py",
+    )
+    assert "from .http import UmecHomeUiSocketServer" in agent_service_text
+    assert "from .provisioning import ProvisioningCoordinator" in agent_service_text
+    assert "http_api" not in agent_service_text
+    assert "AgentHttpServer" not in agent_service_text
+    assert "umec-agent" not in agent_service_text
     entry_text = _control_member_text(
         members["data.tar.gz"],
         "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js",
