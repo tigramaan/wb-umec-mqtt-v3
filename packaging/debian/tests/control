@@ -1,0 +1,3 @@
+Tests: clean-install
+Depends: @, curl
+Restrictions: needs-root, isolation-machine

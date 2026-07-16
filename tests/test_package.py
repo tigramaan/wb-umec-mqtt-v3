@@ -120,6 +120,7 @@ def _run_postinst(
         "PATH": str(bin_dir),
         "COMMAND_LOG": str(log),
         "STUB_WAS_ENABLED_EXIT": "0" if was_enabled else "1",
+        "WB_SYSTEMD_RUNNING": "0",
     }
     for name in failures:
         env["STUB_" + name.upper().replace("-", "_") + "_EXIT"] = "1"
@@ -238,7 +239,8 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert data_members["usr/bin/wb-umec-mqtt-v3-agent-setup"].mode == 0o755
     assert "usr/lib/python3/dist-packages/umec_agent/protocol.py" in data_members
     assert "usr/lib/python3/dist-packages/umec_agent/http.py" in data_members
-    assert "etc/systemd/system/wb-umec-mqtt-v3-agent.service" in data_members
+    assert "lib/systemd/system/wb-umec-mqtt-v3-agent.service" in data_members
+    assert data_members["usr/lib/wb-umec-mqtt-v3-agent/check-compatibility"].mode == 0o755
     assert "etc/umec/wb-umec-mqtt-v3-agent.json.example" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json" not in data_members
     assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3-help.json" not in data_members
@@ -269,7 +271,7 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in data_members)
     service_text = _control_member_text(
         members["data.tar.gz"],
-        "etc/systemd/system/wb-umec-mqtt-v3-agent.service",
+        "lib/systemd/system/wb-umec-mqtt-v3-agent.service",
     )
     assert "RestartPreventExitStatus=78" in service_text
     control_text = _control_text(members["control.tar.gz"])
@@ -370,7 +372,7 @@ def test_debian_package_systemd_entrypoint_runs_from_clean_extracted_tree(tmp_pa
     assert (package_dir / "http.py").is_file()
     assert not (package_dir / ("http_" + "api.py")).exists()
 
-    unit = (root / "etc/systemd/system/wb-umec-mqtt-v3-agent.service").read_text(encoding="utf-8")
+    unit = (root / "lib/systemd/system/wb-umec-mqtt-v3-agent.service").read_text(encoding="utf-8")
     exec_start = re.search(r"^ExecStart=(\S+)$", unit, re.MULTILINE).group(1)
     packaged_launcher = root / exec_start.removeprefix("/")
     assert packaged_launcher.is_file()

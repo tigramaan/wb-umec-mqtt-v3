@@ -409,7 +409,7 @@ class UmecAgentService:
             self.state.last_platform_response_ts = time.time()
             if kind == "inventory" and response.error is None:
                 self.state.initial_inventory_acked = True
-                self.provisioning._set("connected")
+                self.provisioning.mark_connected()
         if missing:
             self._record_error(f"unmatched platform response id={response.response_id}")
 

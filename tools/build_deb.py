@@ -59,6 +59,7 @@ def _stage_data(data_root: Path) -> None:
     for path in (
         data_root / "usr" / "bin" / "wb-umec-mqtt-v3-agent",
         data_root / "usr" / "bin" / "wb-umec-mqtt-v3-agent-setup",
+        data_root / "usr" / "lib" / "wb-umec-mqtt-v3-agent" / "check-compatibility",
     ):
         path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
@@ -113,7 +114,7 @@ def _tar_gz(root: Path, arc_prefix: str) -> bytes:
             info.uname = "root"
             info.gname = "root"
             info.mtime = SOURCE_DATE_EPOCH
-            if arcname in ("usr/bin/wb-umec-mqtt-v3-agent", "usr/bin/wb-umec-mqtt-v3-agent-setup"):
+            if arcname in ("usr/bin/wb-umec-mqtt-v3-agent", "usr/bin/wb-umec-mqtt-v3-agent-setup", "usr/lib/wb-umec-mqtt-v3-agent/check-compatibility"):
                 info.mode = 0o755
             elif arcname in ("postinst", "prerm", "postrm"):
                 info.mode = 0o755

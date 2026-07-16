@@ -4,8 +4,15 @@ set -e
 unit=wb-umec-mqtt-v3-agent.service
 homeui_unit=wb-homeui-backend.service
 nginx_unit=nginx.service
+systemd_running=${WB_SYSTEMD_RUNNING:-auto}
+if [ "$systemd_running" = "auto" ]; then
+  if [ -d /run/systemd/system ]; then systemd_running=1; else systemd_running=0; fi
+fi
 
 if [ "$1" = "configure" ]; then
+  if [ -r /etc/wb-release ]; then
+    /usr/lib/wb-umec-mqtt-v3-agent/check-compatibility
+  fi
   if command -v getent >/dev/null 2>&1 && command -v addgroup >/dev/null 2>&1 && command -v adduser >/dev/null 2>&1; then
     if ! getent group wb-umec-mqtt-v3 >/dev/null; then addgroup --system wb-umec-mqtt-v3 >/dev/null; fi
     if ! getent passwd wb-umec-mqtt-v3 >/dev/null; then
@@ -38,20 +45,37 @@ if [ "$1" = "configure" ]; then
   fi
 
   if command -v systemctl >/dev/null 2>&1; then
-    systemctl --system daemon-reload >/dev/null || true
+    if [ "$systemd_running" = "1" ]; then
+      systemctl --system daemon-reload >/dev/null
+    else
+      systemctl --system daemon-reload >/dev/null || true
+    fi
     if command -v deb-systemd-invoke >/dev/null 2>&1; then
       if [ -n "$2" ]; then
         action=restart
       else
         action=start
       fi
-      deb-systemd-invoke "$action" "$unit" >/dev/null || true
+      if [ "$systemd_running" = "1" ]; then
+        deb-systemd-invoke "$action" "$unit" >/dev/null
+      else
+        deb-systemd-invoke "$action" "$unit" >/dev/null || true
+      fi
       # HomeUI reads custom-menu files and nginx serves the integration route.
       # Restart/reload the stock services so the menu item and proxy alias are
       # visible immediately after install or upgrade.
-      deb-systemd-invoke restart "$homeui_unit" >/dev/null || true
-      if command -v nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; then
-        deb-systemd-invoke reload "$nginx_unit" >/dev/null || deb-systemd-invoke restart "$nginx_unit" >/dev/null || true
+      if [ "$systemd_running" = "1" ]; then
+        deb-systemd-invoke restart "$homeui_unit" >/dev/null
+      else
+        deb-systemd-invoke restart "$homeui_unit" >/dev/null || true
+      fi
+      if command -v nginx >/dev/null 2>&1; then
+        nginx -t >/dev/null 2>&1
+        if [ "$systemd_running" = "1" ]; then
+          deb-systemd-invoke reload "$nginx_unit" >/dev/null || deb-systemd-invoke restart "$nginx_unit" >/dev/null
+        else
+          deb-systemd-invoke reload "$nginx_unit" >/dev/null || deb-systemd-invoke restart "$nginx_unit" >/dev/null || true
+        fi
       fi
     fi
   fi

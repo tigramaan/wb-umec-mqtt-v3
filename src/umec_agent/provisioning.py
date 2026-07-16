@@ -59,6 +59,14 @@ class ProvisioningCoordinator:
     def public_status(self) -> dict[str, Any]:
         with self._lock: return self.status.public()
 
+    def mark_connected(self) -> None:
+        """Complete the active flow after the platform acknowledges inventory."""
+        with self._lock:
+            if self.status.state != "mqtt_connecting":
+                return
+            self.status.state = "connected"
+            self.status.error_code = None
+
     def _is_current(self, operation_id: int) -> bool:
         with self._lock:
             return operation_id == self._operation_id

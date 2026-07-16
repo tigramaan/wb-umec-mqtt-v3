@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+
+release_file=${WB_RELEASE_FILE:-/etc/wb-release}
+homeui_version=${WB_HOMEUI_VERSION:-}
+root=${WB_COMPAT_ROOT:-}
+
+[ -r "$release_file" ] || { echo "UMEC: missing WirenBoard release metadata: $release_file" >&2; exit 78; }
+. "$release_file"
+[ "${RELEASE_NAME:-}" = "wb-2606" ] || { echo "UMEC: unsupported WB release ${RELEASE_NAME:-unknown}; expected wb-2606" >&2; exit 78; }
+[ "${TARGET:-}" = "wb8/bullseye" ] || { echo "UMEC: unsupported WB target ${TARGET:-unknown}; expected wb8/bullseye" >&2; exit 78; }
+
+if [ -z "$homeui_version" ]; then
+  command -v dpkg-query >/dev/null 2>&1 || { echo "UMEC: dpkg-query is unavailable" >&2; exit 78; }
+  homeui_version=$(dpkg-query -W -f='${Version}' wb-mqtt-homeui 2>/dev/null) || {
+    echo "UMEC: wb-mqtt-homeui is not installed" >&2; exit 78;
+  }
+fi
+dpkg --compare-versions "$homeui_version" ge "2.208.1-wb101" || {
+  echo "UMEC: wb-mqtt-homeui $homeui_version is too old; need 2.208.1-wb101 or newer" >&2; exit 78;
+}
+
+for path in \
+  /usr/share/wb-mqtt-homeui/custom-menu \
+  /usr/share/wb-mqtt-homeui/nginx/includes
+do
+  [ -d "$root$path" ] || { echo "UMEC: required HomeUI contract path is missing: $path" >&2; exit 78; }
+done
+
+echo "UMEC compatibility: wb-2606, $TARGET, HomeUI $homeui_version"

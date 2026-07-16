@@ -83,7 +83,8 @@ const messages = {
     wizardTitle: "Connect to platform", wizardIntro: "Enter the public HTTPS address of the UMEC platform. The device will request an activation code and then receive its MQTT profile from the platform.",
     wizardStepPlatform: "1. Platform address", wizardStepApprove: "2. Approve the code", wizardStepConnect: "3. Automatic MQTT connection",
     wizardPending: "Activation is in progress. Open the activation page, approve the code, then return here.", wizardConnected: "Connection profile is active",
-    defaultPlatform: "Default: https://iot.umec.space", cancelActivation: "Cancel connection"
+    defaultPlatform: "Default: https://iot.umec.space", cancelActivation: "Cancel connection",
+    newCode: "Get a new code", stateDiscovering: "Requesting an activation code", stateAwaitingUser: "Sign in and approve the device", stateAuthorized: "Getting the connection profile", stateExchanging: "Installing the secure profile", stateMqttConnecting: "MQTT is connecting and sending devices", stateConnected: "Device connected", stateAccessDenied: "Activation was cancelled or denied", stateExpired: "The activation code expired", stateFailed: "Activation failed. Request a new code."
   },
   ru: {
     access: "Через WirenBoard WebUI",
@@ -169,7 +170,8 @@ const messages = {
     wizardTitle: "Подключение к платформе", wizardIntro: "Введите публичный HTTPS-адрес платформы UMEC. Устройство запросит код активации, а затем получит MQTT-профиль от платформы.",
     wizardStepPlatform: "1. Адрес платформы", wizardStepApprove: "2. Подтверждение кода", wizardStepConnect: "3. Автоматическое MQTT-подключение",
     wizardPending: "Активация выполняется. Откройте страницу активации, подтвердите код и вернитесь сюда.", wizardConnected: "Профиль подключения активен",
-    defaultPlatform: "По умолчанию: https://iot.umec.space", cancelActivation: "Отменить подключение"
+    defaultPlatform: "По умолчанию: https://iot.umec.space", cancelActivation: "Отменить подключение",
+    newCode: "\u041f\u043e\u043b\u0443\u0447\u0438\u0442\u044c \u043d\u043e\u0432\u044b\u0439 \u043a\u043e\u0434", stateDiscovering: "\u0417\u0430\u043f\u0440\u043e\u0441 \u043a\u043e\u0434\u0430 \u0430\u043a\u0442\u0438\u0432\u0430\u0446\u0438\u0438", stateAwaitingUser: "\u0412\u043e\u0439\u0434\u0438\u0442\u0435 \u0438 \u043f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u0435 \u0443\u0441\u0442\u0440\u043e\u0439\u0441\u0442\u0432\u043e", stateAuthorized: "\u041f\u043e\u043b\u0443\u0447\u0435\u043d\u0438\u0435 \u043f\u0440\u043e\u0444\u0438\u043b\u044f \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u044f", stateExchanging: "\u0423\u0441\u0442\u0430\u043d\u043e\u0432\u043a\u0430 \u0437\u0430\u0449\u0438\u0449\u0451\u043d\u043d\u043e\u0433\u043e \u043f\u0440\u043e\u0444\u0438\u043b\u044f", stateMqttConnecting: "MQTT \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0430\u0435\u0442\u0441\u044f \u0438 \u043e\u0442\u043f\u0440\u0430\u0432\u043b\u044f\u0435\u0442 \u0443\u0441\u0442\u0440\u043e\u0439\u0441\u0442\u0432\u0430", stateConnected: "\u0423\u0441\u0442\u0440\u043e\u0439\u0441\u0442\u0432\u043e \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0435\u043d\u043e", stateAccessDenied: "\u0410\u043a\u0442\u0438\u0432\u0430\u0446\u0438\u044f \u043e\u0442\u043c\u0435\u043d\u0435\u043d\u0430 \u0438\u043b\u0438 \u043e\u0442\u043a\u043b\u043e\u043d\u0435\u043d\u0430", stateExpired: "\u0421\u0440\u043e\u043a \u0434\u0435\u0439\u0441\u0442\u0432\u0438\u044f \u043a\u043e\u0434\u0430 \u0438\u0441\u0442\u0451\u043a", stateFailed: "\u0410\u043a\u0442\u0438\u0432\u0430\u0446\u0438\u044f \u043d\u0435 \u0432\u044b\u043f\u043e\u043b\u043d\u0435\u043d\u0430. \u041f\u043e\u043b\u0443\u0447\u0438\u0442\u0435 \u043d\u043e\u0432\u044b\u0439 \u043a\u043e\u0434."
   }
 };
 
@@ -612,7 +614,7 @@ function provisioningStatusPanel(p, state, t, context) {
   if (state.provisioningUnavailable) return `<p class="umec-readonly" role="status">${escapeHtml(t("provisioningUnavailable"))}</p>`;
   if (!p) return "";
   const wizard = isProvisioningWizardState(p, state.status);
-  const statusText = p.state === "connected_manual_or_imported" ? t("connectedManual") : (p.errorCode || p.state);
+  const statusText = provisioningStatusText(p, t);
   const originValue = platformOriginValue(state.config);
   const form = p.state === "unconfigured"
     ? `<form id="umec-provisioning-form" class="umec-wizard-form"><label><span>${escapeHtml(t("platformOrigin"))}</span><input name="origin" type="url" required value="${escapeHtml(originValue)}" placeholder="https://iot.umec.space"><small>${escapeHtml(t("defaultPlatform"))}</small></label><button ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t("continue"))}</button></form>`
@@ -621,8 +623,10 @@ function provisioningStatusPanel(p, state, t, context) {
     ? `<div class="umec-activation-code"><span>${escapeHtml(t("activationCode"))}</span><b>${escapeHtml(p.userCode)}</b></div><a class="umec-button" target="_blank" rel="noopener noreferrer" href="${escapeHtml(activationHref(p))}">${escapeHtml(t("activate"))}</a><p>${escapeHtml(t("wizardPending"))}</p>`
     : "";
   const steps = wizard ? `<ol class="umec-wizard-steps"><li>${escapeHtml(t("wizardStepPlatform"))}</li><li>${escapeHtml(t("wizardStepApprove"))}</li><li>${escapeHtml(t("wizardStepConnect"))}</li></ol>` : "";
-  const resetLabel = wizard ? t("cancelActivation") : t("resetLocal");
-  const reset = p.state === "unconfigured" && !p.userCode ? "" : `<button type="button" data-reset-provisioning ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(resetLabel)}</button>`;
+  const terminalFailure = p.state === "unconfigured" && Boolean(p.errorCode);
+  const reset = terminalFailure
+    ? `<button type="button" data-reset-provisioning ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t("newCode"))}</button>`
+    : (!wizard && p.state !== "unconfigured" ? `<button type="button" data-reset-provisioning ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t("resetLocal"))}</button>` : "");
   return `<section class="umec-section ${wizard ? "umec-provisioning-wizard" : ""}"><h3>${escapeHtml(t("provisioning"))}</h3>
     ${steps}<p role="status">${escapeHtml(statusText)}</p>${activation}${form}${reset}
   </section>`;
@@ -652,7 +656,24 @@ function isProvisioningWizardState(p, status) {
   if (!p) return false;
   if (p.state === "connected_manual_or_imported" || p.state === "connected" || p.state === "provisioned") return false;
   if (status && status.platformMqttConnected) return false;
-  return p.state === "unconfigured" || Boolean(p.userCode) || p.state === "authorizing" || p.state === "awaiting_user";
+  return p.state === "unconfigured" || ["discovering", "authorizing", "awaiting_user", "authorized", "exchanging", "mqtt_connecting"].includes(p.state);
+}
+
+function provisioningStatusText(payload, t) {
+  if (payload.state === "connected_manual_or_imported") return t("connectedManual");
+  if (payload.state === "connected" || payload.state === "provisioned") return t("stateConnected");
+  if (payload.errorCode === "access_denied") return t("stateAccessDenied");
+  if (payload.errorCode && payload.errorCode.includes("expired")) return t("stateExpired");
+  if (payload.errorCode) return t("stateFailed");
+  const key = {
+    discovering: "stateDiscovering",
+    authorizing: "stateDiscovering",
+    awaiting_user: "stateAwaitingUser",
+    authorized: "stateAuthorized",
+    exchanging: "stateExchanging",
+    mqtt_connecting: "stateMqttConnecting"
+  }[payload.state];
+  return key ? t(key) : payload.state;
 }
 
 function activationHref(payload) {

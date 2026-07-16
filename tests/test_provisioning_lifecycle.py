@@ -121,3 +121,14 @@ def test_reset_cancels_in_progress_device_flow(tmp_path):
     release_poll_wait.set()
     assert coordinator.public_status()["state"] == "unconfigured"
     assert not (tmp_path / "pending.json").exists()
+
+
+def test_inventory_ack_marks_only_mqtt_connecting_flow_connected(tmp_path):
+    coordinator = ProvisioningCoordinator(ProvisioningStore(tmp_path), Client())
+    coordinator.status.state = "mqtt_connecting"
+    coordinator.mark_connected()
+    assert coordinator.public_status()["state"] == "connected"
+
+    coordinator.status.state = "awaiting_user"
+    coordinator.mark_connected()
+    assert coordinator.public_status()["state"] == "awaiting_user"
