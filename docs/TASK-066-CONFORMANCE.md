@@ -21,8 +21,9 @@ deploy, restart, or mutate controller, MQTT, or OpenRemote state.
 - Non-GET requests require HomeUI `admin` role. Reads require HomeUI context.
   WB-2606 systems without configured HomeUI users are intentionally open; the
   compatible HomeUI backend supplies their effective `admin` role to the
-  same-origin extension proxy. Once users exist, only the verified session or
-  configured autologin user supplies the role.
+  same-origin extension proxy. A missing role after a successful auth request
+  remains a `401`; nginx never invents a role. Once users exist, only the
+  verified session or configured autologin user supplies the role.
   the nginx include marks that stock open-access mode as admin through an explicit
   fallback header while keeping the Unix-socket trust boundary.
 - The socket trust boundary is Linux file permissions plus HomeUI backend

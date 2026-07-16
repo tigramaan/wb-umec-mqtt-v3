@@ -460,7 +460,7 @@ def test_debian_package_excludes_removed_control_surface(tmp_path):
     assert "location ^~ /api/integrations/umec-mqtt-v3/" in nginx
     assert 'proxy_set_header X-Homeui-Extension-Id "umec-mqtt-v3";' in nginx
     assert 'proxy_set_header X-Homeui-User-Role-Fallback' not in nginx
-    assert 'set $umec_homeui_user_role "admin";' in nginx
+    assert 'set $umec_homeui_user_role "admin";' not in nginx
     assert "sub_filter" not in nginx
     index = _control_member_text(members["data.tar.gz"], "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/index.html")
     assert "isAdmin: true" not in index
