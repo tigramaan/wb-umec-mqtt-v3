@@ -111,9 +111,9 @@ deploy, restart, or mutate controller, MQTT, or OpenRemote state.
 ## Package
 
 - The agent has one direct HomeUI dependency: `wb-mqtt-homeui (>= 2.208.1+wb101.umec1)`.
-  The UMEC extension API marker is mandatory because stock `2.208.1-wb101` has
-  no route for package-owned integration pages. The custom HomeUI package is
-  built from that stock source with only the manifest, route and proxy contract.
+  Stock `2.208.1-wb101` has no route for package-owned integration pages. The
+  custom HomeUI package is built from that stock source with only the manifest,
+  route and proxy contract.
   `wb-homeui-backend` remains selected transitively.
 - The built artifact for this compatibility package is
   `wb-umec-mqtt-v3-agent_0.4.23_all.deb`; do not publish this package as a
