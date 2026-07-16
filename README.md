@@ -20,12 +20,14 @@ v3.
 ## Подключение через Device Authorization
 
 1. Скопировать `.deb` на контроллер.
-2. Убедиться, что APT-репозиторий Wiren Board содержит
-   `wb-mqtt-homeui >= 2.208.1-wb101` из штатного релиза `wb-2606`.
+2. Подключить подписанный UMEC APT-репозиторий, содержащий согласованную пару
+   `wb-mqtt-homeui` и `wb-homeui-backend` версии не ниже
+   `2.208.1+wb101.umec1`. Стоковый `wb-2606` HomeUI не содержит contract
+   package-owned extensions и не подходит.
 3. Установить единственный пакет агента:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.5.2_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.5.9_all.deb
 ```
 
 4. Открыть `Интеграции → UMEC MQTT v3`, ввести только HTTPS-адрес платформы,
@@ -336,7 +338,7 @@ python tools/build_deb.py
 Build artifact:
 
 ```text
-dist/wb-umec-mqtt-v3-agent_0.5.2_all.deb
+dist/wb-umec-mqtt-v3-agent_0.5.9_all.deb
 ```
 
 Package builder:
