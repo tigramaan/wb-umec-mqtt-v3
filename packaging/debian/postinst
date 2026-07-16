@@ -35,9 +35,12 @@ if [ "$1" = "configure" ]; then
     chown wb-umec-mqtt-v3:wb-umec-mqtt-v3 /etc/umec/wb-umec-mqtt-v3-agent.json 2>/dev/null || true
   fi
   if command -v deb-systemd-helper >/dev/null 2>&1; then
-    # was-enabled defaults to true on first install. On upgrades it preserves
-    # an administrator's explicit disable; deliberately do not unmask here.
-    if deb-systemd-helper --quiet was-enabled "$unit"; then
+    # A fresh install (including reinstall after `dpkg --remove`) must restore
+    # the package service. An upgrade keeps an administrator's explicit
+    # disable state and deliberately does not unmask the unit.
+    if [ -z "$2" ]; then
+      deb-systemd-helper enable "$unit" >/dev/null || true
+    elif deb-systemd-helper --quiet was-enabled "$unit"; then
       deb-systemd-helper enable "$unit" >/dev/null || true
     else
       deb-systemd-helper update-state "$unit" >/dev/null || true

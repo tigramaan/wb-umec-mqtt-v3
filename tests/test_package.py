@@ -310,13 +310,20 @@ def test_postinst_first_install_enables_reloads_and_starts(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert commands == [
-        "deb-systemd-helper <--quiet> <was-enabled> <wb-umec-mqtt-v3-agent.service>",
         "deb-systemd-helper <enable> <wb-umec-mqtt-v3-agent.service>",
         "systemctl <--system> <daemon-reload>",
         "deb-systemd-invoke <start> <wb-umec-mqtt-v3-agent.service>",
         "deb-systemd-invoke <restart> <wb-homeui-backend.service>",
         "rm <-rf> </usr/lib/python3/dist-packages/umec_agent/__pycache__>",
     ]
+
+
+def test_postinst_reinstall_after_remove_enables_service_again(tmp_path):
+    result, commands = _run_postinst(tmp_path, "configure", was_enabled=False)
+
+    assert result.returncode == 0, result.stderr
+    assert "deb-systemd-helper <enable> <wb-umec-mqtt-v3-agent.service>" in commands
+    assert not any("was-enabled" in command for command in commands)
 
 
 def test_postinst_upgrade_reloads_and_restarts_enabled_service(tmp_path):
