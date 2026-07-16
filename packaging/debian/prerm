@@ -1,11 +1,27 @@
 #!/bin/sh
 set -e
 
+unit=wb-umec-mqtt-v3-agent.service
+
+stop_agent() {
+  if command -v deb-systemd-invoke >/dev/null 2>&1; then
+    deb-systemd-invoke stop "$unit" >/dev/null || true
+  elif command -v systemctl >/dev/null 2>&1; then
+    systemctl stop "$unit" >/dev/null || true
+  fi
+}
+
 case "${1:-}" in
-  remove|upgrade|deconfigure)
-    if command -v systemctl >/dev/null 2>&1; then
-      systemctl stop wb-umec-mqtt-v3-agent || true
+  remove)
+    # Removing a package must not leave an enabled unit pointing at files that
+    # dpkg is about to remove. Upgrade deliberately preserves that policy.
+    if command -v deb-systemd-helper >/dev/null 2>&1; then
+      deb-systemd-helper disable "$unit" >/dev/null || true
     fi
+    stop_agent
+    ;;
+  upgrade|deconfigure)
+    stop_agent
     ;;
 esac
 

@@ -134,6 +134,22 @@ def _run_postinst(
     return result, log.read_text(encoding="utf-8").splitlines()
 
 
+def _run_lifecycle_script(tmp_path: Path, script: str, *args: str):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("deb-systemd-helper", "deb-systemd-invoke", "systemctl", "nginx", "rm"):
+        _write_maintainer_command_stub(bin_dir, name)
+    log = tmp_path / "commands.log"
+    result = subprocess.run(
+        ["/bin/sh", f"packaging/debian/{script}", *args],
+        check=False,
+        text=True,
+        capture_output=True,
+        env={"PATH": str(bin_dir), "COMMAND_LOG": str(log)},
+    )
+    return result, log.read_text(encoding="utf-8").splitlines()
+
+
 def _clean_package_env(root: Path, paho_stub: Path, home: Path) -> dict[str, str]:
     return {
         "HOME": str(home),
@@ -354,6 +370,54 @@ def test_postrm_purge_removes_atomic_configuration_state():
     assert 'if [ "$1" = "purge" ]; then' in postrm
     assert "rm -f /etc/umec/.wb-umec-mqtt-v3-agent.json.current" in postrm
     assert "rm -rf /etc/umec/.wb-umec-mqtt-v3-agent.json.generations" in postrm
+
+
+def test_prerm_remove_disables_and_stops_service_without_deleting_identity(tmp_path):
+    result, commands = _run_lifecycle_script(tmp_path, "prerm", "remove")
+
+    assert result.returncode == 0, result.stderr
+    assert commands == [
+        "deb-systemd-helper <disable> <wb-umec-mqtt-v3-agent.service>",
+        "deb-systemd-invoke <stop> <wb-umec-mqtt-v3-agent.service>",
+    ]
+
+
+def test_prerm_upgrade_stops_but_does_not_disable_service(tmp_path):
+    result, commands = _run_lifecycle_script(tmp_path, "prerm", "upgrade", "0.5.9")
+
+    assert result.returncode == 0, result.stderr
+    assert commands == ["deb-systemd-invoke <stop> <wb-umec-mqtt-v3-agent.service>"]
+
+
+def test_postrm_remove_refreshes_stock_homeui_and_nginx(tmp_path):
+    result, commands = _run_lifecycle_script(tmp_path, "postrm", "remove")
+
+    assert result.returncode == 0, result.stderr
+    assert commands == [
+        "systemctl <daemon-reload>",
+        "deb-systemd-invoke <restart> <wb-homeui-backend.service>",
+        "nginx <-t>",
+        "deb-systemd-invoke <reload> <nginx.service>",
+    ]
+
+
+def test_postrm_purge_refreshes_stock_services_then_removes_identity(tmp_path):
+    result, commands = _run_lifecycle_script(tmp_path, "postrm", "purge")
+
+    assert result.returncode == 0, result.stderr
+    assert commands[:4] == [
+        "systemctl <daemon-reload>",
+        "deb-systemd-invoke <restart> <wb-homeui-backend.service>",
+        "nginx <-t>",
+        "deb-systemd-invoke <reload> <nginx.service>",
+    ]
+    assert commands[4:] == [
+        "rm <-rf> </var/lib/wb-umec-mqtt-v3-agent>",
+        "rm <-f> </etc/umec/wb-umec-mqtt-v3-agent.json>",
+        "rm <-f> </etc/umec/wb-umec-mqtt-v3-agent.secret.json>",
+        "rm <-f> </etc/umec/.wb-umec-mqtt-v3-agent.json.current>",
+        "rm <-rf> </etc/umec/.wb-umec-mqtt-v3-agent.json.generations>",
+    ]
 
 
 def test_debian_package_apt_dependency_resolution(tmp_path):
