@@ -765,7 +765,11 @@ class UmecAgentService:
 
     def control_summaries(self, device_id: str) -> dict[str, Any]:
         with self.lock:
-            return self.snapshot.control_summaries(device_id, self.config.control_policy)
+            return self.snapshot.control_summaries(
+                device_id,
+                self.config.control_policy,
+                self.config.module_policy,
+            )
 
     def _config_updated(self, config: AgentConfig) -> None:
         old_platform_client: mqtt.Client | None = None

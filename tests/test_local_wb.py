@@ -1,4 +1,4 @@
-from umec_agent.config import ModulePolicy
+from umec_agent.config import ControlPolicy, ControlPolicyEntry, ModulePolicy
 from umec_agent.local_wb import WirenBoardSnapshot, coerce_payload, stable_code, wb_error_flags, wb_read_error
 
 
@@ -96,6 +96,26 @@ def test_snapshot_collects_physical_device_controls():
     control = modules[0].controls["Temperature"]
     assert control.value == 24.2
     assert control.readonly is True
+
+
+def test_control_summaries_keep_offline_inventory_and_report_source_time_and_retention():
+    snapshot = WirenBoardSnapshot()
+    snapshot.update_topic("/devices/wb-msw-v4_137/meta/driver", "modbus", retain=True)
+    snapshot.update_topic("/devices/wb-msw-v4_137/meta/error", "r", retain=True)
+    snapshot.update_topic("/devices/wb-msw-v4_137/controls/Temperature/meta/type", "temperature", retain=True)
+    snapshot.update_topic("/devices/wb-msw-v4_137/controls/Temperature", "24.2", ts=100, retain=True)
+    policy = ControlPolicy(
+        devices={"wb-msw-v4_137": {"Temperature": ControlPolicyEntry(selected=False)}}
+    )
+
+    summary = snapshot.control_summaries("wb-msw-v4_137", policy, ModulePolicy())
+
+    assert summary["device"]["online"] is False
+    assert summary["device"]["published"] is True
+    assert [item["id"] for item in summary["controls"]] == ["Temperature"]
+    assert summary["controls"][0]["lastSource"] == "wb_retained"
+    assert summary["controls"][0]["receivedAt"] == "1970-01-01T00:01:40Z"
+    assert summary["controls"][0]["platformRetention"] == "retained_not_deleted"
 
 
 def test_error_only_physical_modules_remain_discoverable_through_recovery():

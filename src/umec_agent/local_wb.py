@@ -4,6 +4,7 @@ import json
 import math
 import re
 import time
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -123,6 +124,12 @@ def truthy(value: Any) -> bool:
     return bool(value)
 
 
+def _iso_timestamp(value: float) -> str | None:
+    if value <= 0:
+        return None
+    return datetime.fromtimestamp(value, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
 def wb_read_error(value: Any) -> bool:
     # Wiren Board MQTT Conventions: /meta/error flags include "r" for read/device error.
     # See https://github.com/wirenboard/conventions#errors.
@@ -155,6 +162,7 @@ class ControlState:
     has_value: bool = False
     meta: dict[str, Any] = field(default_factory=dict)
     last_seen: float = 0.0
+    last_source: str = "unknown"
 
     @property
     def readonly(self) -> bool:
@@ -331,6 +339,7 @@ class WirenBoardSnapshot:
             control.value = value
             control.has_value = True
             control.last_seen = ts
+            control.last_source = "wb_retained" if retain else "wb_live"
             return changed
         if match := CONTROL_META_JSON_RE.match(topic):
             device_id, control_id = match.groups()
@@ -412,7 +421,12 @@ class WirenBoardSnapshot:
             return controls
         return [control for control in controls if policy.selected(device.id, control.control_id)]
 
-    def control_summaries(self, device_id: str, policy: ControlPolicy) -> dict[str, Any]:
+    def control_summaries(
+        self,
+        device_id: str,
+        policy: ControlPolicy,
+        module_policy: ModulePolicy | None = None,
+    ) -> dict[str, Any]:
         device = next((item for item in self.discovered_devices() if item.id == device_id), None)
         if device is None:
             raise SnapshotError("unknown device")
@@ -429,6 +443,9 @@ class WirenBoardSnapshot:
                 "kind": "command" if control.is_command else ("parameter" if control.is_parameter else "sensor"),
                 "selected": selected,
                 "hasValue": control.has_value,
+                "lastSource": control.last_source,
+                "receivedAt": _iso_timestamp(control.last_seen),
+                "platformRetention": "publishing" if selected else "retained_not_deleted",
                 "errors": list(control.active_errors),
             }
             if not control.is_command:
@@ -443,6 +460,7 @@ class WirenBoardSnapshot:
                 "name": device.display_name(),
                 "model": device.model_code(),
                 "online": bool(device.online),
+                "published": True if module_policy is None else self.is_published(device, module_policy),
                 "errors": list(device.active_errors),
             },
             "controls": controls,

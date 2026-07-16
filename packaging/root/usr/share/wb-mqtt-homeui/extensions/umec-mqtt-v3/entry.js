@@ -7,7 +7,10 @@ const messages = {
     command: "Command",
     configured: "configured",
     connection: "Connection",
+    connect: "Connect",
     controlCount: "Controls",
+    controlsLoadFailed: "Controls could not be loaded. The device remains discovered; retry from the devices page.",
+    disconnect: "Disconnect",
     controls: "Select controls",
     controlsFor: "Controls for",
     deviceError: "Device error",
@@ -26,7 +29,8 @@ const messages = {
     mqtt: "MQTT",
     name: "Name",
     no: "no",
-    noControls: "No controls match the search",
+    noControls: "No controls match the current search",
+    noDiscoveredControls: "This discovered device currently reports no controls (metadata/error-only discovery).",
     noError: "No error",
     noValue: "No current value",
     notApplicable: "Not applicable",
@@ -41,6 +45,13 @@ const messages = {
     port: "Port",
     publish: "Publish",
     published: "Published",
+    publishing: "Publishing",
+    receivedAt: "Received",
+    retainedNotDeleted: "Retained on platform; assets and history are not deleted",
+    source: "Last source",
+    sourceLive: "Live WB MQTT",
+    sourceRetained: "Retained WB MQTT",
+    sourceUnknown: "No value received",
     requestFailed: "Request failed",
     save: "Save",
     saved: "Saved",
@@ -94,7 +105,10 @@ const messages = {
     command: "Команда",
     configured: "задан",
     connection: "Подключение",
+    connect: "Подключить",
     controlCount: "Каналы",
+    controlsLoadFailed: "Не удалось загрузить каналы. Устройство остаётся обнаруженным; повторите из списка устройств.",
+    disconnect: "Отключить",
     controls: "Выбрать каналы",
     controlsFor: "Каналы устройства",
     deviceError: "Ошибка устройства",
@@ -113,7 +127,8 @@ const messages = {
     mqtt: "MQTT",
     name: "Имя",
     no: "нет",
-    noControls: "Нет каналов, соответствующих поиску",
+    noControls: "Нет каналов, соответствующих текущему поиску",
+    noDiscoveredControls: "Обнаруженное устройство пока не сообщает каналов (получены только метаданные или ошибка).",
     noError: "Нет ошибки",
     noValue: "Нет текущего значения",
     notApplicable: "Не применяется",
@@ -128,6 +143,13 @@ const messages = {
     port: "Порт",
     publish: "Публиковать",
     published: "Публикуется",
+    publishing: "Публикуется",
+    receivedAt: "Получено",
+    retainedNotDeleted: "Сохранено на платформе; assets и история не удаляются",
+    source: "Последний источник",
+    sourceLive: "Текущее WB MQTT",
+    sourceRetained: "Retained WB MQTT",
+    sourceUnknown: "Значение не получено",
     requestFailed: "Ошибка запроса",
     save: "Сохранить",
     saved: "Сохранено",
@@ -207,6 +229,7 @@ function mount(root, context) {
     controlSearch: "",
     saving: false,
     loadingControls: false,
+    controlsLoadError: false,
     messageKey: "",
     language: initialLanguage,
     provisioning: null,
@@ -300,6 +323,7 @@ function mount(root, context) {
     state.loadingControls = true;
     state.selectedDevice = state.modules.find((item) => item.stableId === deviceId) || { stableId: deviceId, name: deviceId };
     state.controls = [];
+    state.controlsLoadError = false;
     state.controlSearch = "";
     state.messageKey = "";
     render();
@@ -308,6 +332,7 @@ function mount(root, context) {
       state.selectedDevice = { ...state.selectedDevice, ...(response.device || {}) };
       state.controls = Array.isArray(response.controls) ? response.controls.map((item) => ({ ...item })) : [];
     } catch (_error) {
+      state.controlsLoadError = true;
       state.messageKey = "requestFailed";
     } finally {
       state.loadingControls = false;
@@ -490,6 +515,9 @@ function mount(root, context) {
     const controls = visibleControls();
     const deviceId = state.selectedDevice.stableId || state.selectedDevice.id;
     const deviceErrors = Array.isArray(state.selectedDevice.errors) ? state.selectedDevice.errors : [];
+    const emptyDiagnostic = state.controlsLoadError
+      ? t("controlsLoadFailed")
+      : (state.controls.length === 0 ? t("noDiscoveredControls") : t("noControls"));
     return `
       <section class="umec-section">
         <div class="umec-heading"><div><button type="button" class="umec-secondary" data-back>${escapeHtml(t("backToDevices"))}</button><h2>${escapeHtml(t("controlsFor"))}: ${escapeHtml(state.selectedDevice.name || deviceId)}</h2></div>${languageControl()}</div>
@@ -497,6 +525,7 @@ function mount(root, context) {
           ${field(t("stableId"), deviceId)}
           ${field(t("model"), state.selectedDevice.model || "")}
           ${field(t("status"), state.selectedDevice.online ? t("online") : t("offline"))}
+          ${field(t("published"), state.selectedDevice.published ? t("publishing") : t("retainedNotDeleted"))}
           ${field(t("deviceError"), deviceErrors.length ? deviceErrors.map((code) => translatedError(code, t)).join(", ") : t("noError"))}
           ${field(t("controlCount"), state.controls.length)}
         </div>
@@ -514,7 +543,7 @@ function mount(root, context) {
             <div class="umec-row umec-control-row umec-head" role="row"><span>${t("publish")}</span><span>${t("name")}</span><span>${t("stableId")}</span><span>${t("type")}</span><span>${t("liveState")}</span><span>${t("threshold")}</span><span>${t("heartbeat")}</span></div>
             ${controls.map((control) => controlRow(control, t, context.isAdmin, state.saving, Boolean(state.selectedDevice.online))).join("")}
           </div>
-          ${controls.length ? "" : `<p class="umec-empty">${escapeHtml(t("noControls"))}</p>`}
+          ${controls.length ? "" : `<p class="umec-empty" role="status">${escapeHtml(emptyDiagnostic)}</p>`}
           <div class="umec-actions"><button type="button" data-save-controls ${!context.isAdmin || state.saving ? "disabled" : ""}>${escapeHtml(state.saving ? t("loading") : t("save"))}</button></div>
         `}
       </section>
@@ -750,7 +779,7 @@ function deviceRow(item, t, enabled, saving) {
     <span>${escapeHtml(item.model)}</span>
     <span class="umec-native-id">${escapeHtml(item.stableId)}</span>
     <span>${escapeHtml(t(item.type) || item.type)}</span>
-    <button type="button" data-module-id="${escapeHtml(item.stableId)}" data-published="${item.published ? "true" : "false"}" ${!enabled || saving ? "disabled" : ""}>${escapeHtml(item.published ? t("yes") : t("no"))}</button>
+    <button type="button" data-module-id="${escapeHtml(item.stableId)}" data-published="${item.published ? "true" : "false"}" ${!enabled || saving ? "disabled" : ""}>${escapeHtml(item.published ? t("disconnect") : t("connect"))}</button>
     <button type="button" class="umec-secondary" data-controls-id="${escapeHtml(item.stableId)}" ${saving ? "disabled" : ""}>${escapeHtml(t("controls"))}</button>
   </div>`;
 }
@@ -758,7 +787,11 @@ function deviceRow(item, t, enabled, saving) {
 function controlRow(control, t, enabled, saving, deviceOnline) {
   const disabled = !enabled || saving;
   const errors = Array.isArray(control.errors) ? control.errors : [];
-  const live = errors.length ? errors.map((code) => translatedError(code, t)).join(", ") : (!deviceOnline ? t("offline") : (control.hasValue ? t("valueAvailable") : t("noValue")));
+  const availability = errors.length ? errors.map((code) => translatedError(code, t)).join(", ") : (!deviceOnline ? t("offline") : (control.hasValue ? t("valueAvailable") : t("noValue")));
+  const source = control.lastSource === "wb_retained" ? t("sourceRetained") : (control.lastSource === "wb_live" ? t("sourceLive") : t("sourceUnknown"));
+  const received = control.receivedAt ? formatReceivedAt(control.receivedAt) : t("notApplicable");
+  const retention = control.platformRetention === "publishing" ? t("publishing") : t("retainedNotDeleted");
+  const live = `${availability}; ${t("source")}: ${source}; ${t("receivedAt")}: ${received}; ${retention}`;
   const threshold = control.kind !== "command" && control.valueType === "number"
     ? `<label><span class="umec-mobile-label">${escapeHtml(t("threshold"))}</span><input data-threshold type="number" min="0" step="any" value="${escapeHtml(control.threshold)}" ${disabled || !control.selected ? "disabled" : ""}></label>`
     : `<span>${escapeHtml(t("notApplicable"))}</span>`;
@@ -785,6 +818,11 @@ function statusMessage(state, t, isAdmin) {
 function translatedStatus(status, t) {
   const key = { connected: "statusConnected", connecting: "statusConnecting", disconnected: "statusDisconnected" }[status];
   return key ? t(key) : String(status || "");
+}
+
+function formatReceivedAt(value) {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toISOString().replace("T", " ").replace(".000Z", "Z");
 }
 
 function translatedError(code, t) {

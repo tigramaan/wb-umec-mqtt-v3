@@ -178,6 +178,13 @@ def test_control_selector_has_large_device_ux_role_guards_and_responsive_inputs(
         "@media(max-width:520px)",
         "focus-visible",
         "umec-native-id",
+        't("disconnect") : t("connect")',
+        "controlsLoadError",
+        't("controlsLoadFailed")',
+        't("noDiscoveredControls")',
+        "control.lastSource",
+        "control.receivedAt",
+        "control.platformRetention",
         "umec-error",
     ):
         assert marker in js
