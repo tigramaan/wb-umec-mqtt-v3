@@ -104,6 +104,7 @@ def _run_postinst(
     tmp_path: Path,
     *args: str,
     systemctl: bool = True,
+    systemd_running: str = "0",
     was_enabled: bool = True,
     failures: tuple[str, ...] = (),
 ):
@@ -120,7 +121,7 @@ def _run_postinst(
         "PATH": str(bin_dir),
         "COMMAND_LOG": str(log),
         "STUB_WAS_ENABLED_EXIT": "0" if was_enabled else "1",
-        "WB_SYSTEMD_RUNNING": "0",
+        "WB_SYSTEMD_RUNNING": systemd_running,
     }
     for name in failures:
         env["STUB_" + name.upper().replace("-", "_") + "_EXIT"] = "1"
@@ -134,7 +135,7 @@ def _run_postinst(
     return result, log.read_text(encoding="utf-8").splitlines()
 
 
-def _run_lifecycle_script(tmp_path: Path, script: str, *args: str):
+def _run_lifecycle_script(tmp_path: Path, script: str, *args: str, systemd_running: str = "0"):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for name in ("deb-systemd-helper", "deb-systemd-invoke", "systemctl", "nginx", "rm"):
@@ -145,7 +146,7 @@ def _run_lifecycle_script(tmp_path: Path, script: str, *args: str):
         check=False,
         text=True,
         capture_output=True,
-        env={"PATH": str(bin_dir), "COMMAND_LOG": str(log)},
+        env={"PATH": str(bin_dir), "COMMAND_LOG": str(log), "WB_SYSTEMD_RUNNING": systemd_running},
     )
     return result, log.read_text(encoding="utf-8").splitlines()
 
@@ -329,6 +330,14 @@ def test_postinst_upgrade_reloads_and_restarts_enabled_service(tmp_path):
     assert not any("<start>" in command for command in commands)
 
 
+def test_postinst_running_systemd_restarts_homeui_directly(tmp_path):
+    result, commands = _run_postinst(tmp_path, "configure", "0.5.10", systemd_running="1")
+
+    assert result.returncode == 0, result.stderr
+    assert "systemctl <restart> <wb-homeui-backend.service>" in commands
+    assert "deb-systemd-invoke <restart> <wb-homeui-backend.service>" not in commands
+
+
 def test_postinst_upgrade_preserves_disabled_or_masked_policy(tmp_path):
     result, commands = _run_postinst(tmp_path, "configure", "0.2.5", was_enabled=False)
 
@@ -390,26 +399,26 @@ def test_prerm_upgrade_stops_but_does_not_disable_service(tmp_path):
 
 
 def test_postrm_remove_refreshes_stock_homeui_and_nginx(tmp_path):
-    result, commands = _run_lifecycle_script(tmp_path, "postrm", "remove")
+    result, commands = _run_lifecycle_script(tmp_path, "postrm", "remove", systemd_running="1")
 
     assert result.returncode == 0, result.stderr
     assert commands == [
         "systemctl <daemon-reload>",
-        "deb-systemd-invoke <restart> <wb-homeui-backend.service>",
+        "systemctl <restart> <wb-homeui-backend.service>",
         "nginx <-t>",
-        "deb-systemd-invoke <reload> <nginx.service>",
+        "systemctl <reload> <nginx.service>",
     ]
 
 
 def test_postrm_purge_refreshes_stock_services_then_removes_identity(tmp_path):
-    result, commands = _run_lifecycle_script(tmp_path, "postrm", "purge")
+    result, commands = _run_lifecycle_script(tmp_path, "postrm", "purge", systemd_running="1")
 
     assert result.returncode == 0, result.stderr
     assert commands[:4] == [
         "systemctl <daemon-reload>",
-        "deb-systemd-invoke <restart> <wb-homeui-backend.service>",
+        "systemctl <restart> <wb-homeui-backend.service>",
         "nginx <-t>",
-        "deb-systemd-invoke <reload> <nginx.service>",
+        "systemctl <reload> <nginx.service>",
     ]
     assert commands[4:] == [
         "rm <-rf> </var/lib/wb-umec-mqtt-v3-agent>",

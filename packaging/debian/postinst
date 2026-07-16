@@ -65,14 +65,14 @@ if [ "$1" = "configure" ]; then
       # Restart/reload the stock services so the menu item and proxy alias are
       # visible immediately after install or upgrade.
       if [ "$systemd_running" = "1" ]; then
-        deb-systemd-invoke restart "$homeui_unit" >/dev/null
+        systemctl restart "$homeui_unit" >/dev/null
       else
         deb-systemd-invoke restart "$homeui_unit" >/dev/null || true
       fi
       if command -v nginx >/dev/null 2>&1; then
         nginx -t >/dev/null 2>&1
         if [ "$systemd_running" = "1" ]; then
-          deb-systemd-invoke reload "$nginx_unit" >/dev/null || deb-systemd-invoke restart "$nginx_unit" >/dev/null
+          systemctl reload "$nginx_unit" >/dev/null || systemctl restart "$nginx_unit" >/dev/null
         else
           deb-systemd-invoke reload "$nginx_unit" >/dev/null || deb-systemd-invoke restart "$nginx_unit" >/dev/null || true
         fi
