@@ -31,7 +31,7 @@ Stable error codes include `invalid_platform_url`, `invalid_discovery`,
 | Device grant and one-time exchange | `provisioning_client.py`, `provisioning.py` | local mock tests; no production calls |
 | P-256 CSR, minimal pending state, atomic identity | `provisioning_store.py` | `test_provisioning_store.py` |
 | Exact topics and inventory-first gate | `config.py`, `service.py` | service/config regression suite |
-| Admin-only native HomeUI API | `http.py`, extension manifest | HTTP and static tests |
+| Admin-only native HomeUI API | `http.py`, custom-menu/nginx integration | HTTP and static tests |
 | Unprivileged account and purge semantics | Debian control scripts/unit | package tests and package inspection |
 
 ## Operator runbook

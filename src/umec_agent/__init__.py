@@ -1,3 +1,3 @@
 """WirenBoard UMEC MQTT v3 agent."""
 
-__version__ = "0.4.10"
+__version__ = "0.4.12"

@@ -140,9 +140,8 @@ observations.
   query returned 933 existing ADC history datapoints. The disconnected
   `Temperature` input had no datapoints, as expected without a fresh reading.
 - Proxy/runtime checks confirmed the package dependency
-  `wb-mqtt-homeui (>= 2.238.3)`, a root-owned `0750` socket directory and `0660`
-  socket, and installed-backend handling of trusted manifest directories and
-  role-header proxying. No public agent TCP listener was present.
+  `wb-mqtt-homeui (>= 2.208.1-wb101)`, a root-owned `0750` socket directory and `0660`
+  socket, and nginx/HomeUI custom-menu handling with role-header proxying. No public agent TCP listener was present.
 - The authenticated HomeUI config endpoint returned the populated connection
   view with host, tenant, and device ID plus only configured flags for password
   and username; it returned no secret values.
@@ -163,7 +162,7 @@ visual acceptance is claimed.
   Codex session because its in-app browser is blocked by enterprise policy.
 - **Components:** Installed extension entry
   `packaging/root/usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js`,
-  manifest/proxy route, and physical controller `10.200.200.1`.
+  custom-menu/proxy route, and physical controller `10.200.200.1`.
 - **Completed attempts/evidence:** Package/runtime/API, authenticated proxy,
   config redaction, module and control policy changes, OpenRemote projection,
   and live datapoint history were verified. Visual QA has not passed.

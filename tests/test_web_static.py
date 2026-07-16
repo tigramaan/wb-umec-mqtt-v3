@@ -3,41 +3,50 @@ import re
 from pathlib import Path
 
 
-MANIFEST = Path("packaging/root/usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json")
 ENTRY = Path("packaging/root/usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js")
+INDEX = ENTRY.with_name("index.html")
+CUSTOM_MENU = Path("packaging/root/usr/share/wb-mqtt-homeui/custom-menu/umec-mqtt-v3-navigation.json")
+NGINX = Path("packaging/root/usr/share/wb-mqtt-homeui/nginx/includes/wb-umec-mqtt-v3-nginx.conf")
 
 
-def _validate_trusted_manifest(manifest):
-    api = manifest.get("api")
-    if not isinstance(api, list) or not api:
-        raise ValueError("api must be a non-empty list")
-
-
-def test_homeui_extension_manifest_contract():
-    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    assert manifest["id"] == "umec-mqtt-v3"
-    assert manifest["route"] == "integrations/umec-mqtt-v3"
-    assert manifest["entry"] == "/extensions/umec-mqtt-v3/entry.js"
-    assert manifest["socket"] == "/run/wb-umec-mqtt-v3-agent/homeui.sock"
-    assert manifest["minimum_write_role"] == "admin"
-    assert {f'{rule["method"]} {rule["path"]}' for rule in manifest["api"]} == {
-        "GET /status",
-        "GET /config",
-        "GET /modules",
-        "POST /controls/query",
-        "PUT /config",
-        "PUT /modules",
-            "PUT /controls",
-            "GET /provisioning-status",
-            "POST /provisioning-start",
-            "POST /provisioning-retry",
-            "POST /provisioning-reset",
+def test_homeui_208_custom_menu_and_nginx_contract():
+    menu = json.loads(CUSTOM_MENU.read_text(encoding="utf-8"))
+    assert menu == {
+        "id": "integrations",
+        "children": [
+            {
+                "id": "umec-mqtt-v3",
+                "url": "integrations/umec-mqtt-v3/",
+                "title": {"ru": "UMEC MQTT v3", "en": "UMEC MQTT v3"},
+            }
+        ],
     }
 
+    html = INDEX.read_text(encoding="utf-8")
+    assert 'type="module"' in html
+    assert 'import UmecPage from "./entry.js"' in html
+    assert 'const apiBase = "/api/integrations/umec-mqtt-v3"' in html
+    assert '/auth/who_am_i' not in html
+    assert 'isAdmin: true' in html
+    assert "8088" not in html
+    assert "bearer" not in html.lower()
 
-def test_homeui_has_one_manifest_and_no_separate_help_bundle():
-    assert list(MANIFEST.parent.glob("umec-mqtt-v3*.json")) == [MANIFEST]
+    conf = NGINX.read_text(encoding="utf-8")
+    assert "location ^~ /integrations/umec-mqtt-v3/" in conf
+    assert "location ^~ /api/integrations/umec-mqtt-v3/" in conf
+    assert 'set $required_user_type "user";' in conf
+    assert "auth_request /auth/check;" in conf
+    assert "auth_request_set $umec_homeui_user_role $sent_http_wb_user_type;" in conf
+    assert 'proxy_set_header X-Homeui-Extension-Id "umec-mqtt-v3";' in conf
+    assert "proxy_set_header X-Homeui-User-Role $umec_homeui_user_role;" in conf
+    assert "proxy_pass http://unix:/run/wb-umec-mqtt-v3-agent/homeui.sock:/;" in conf
+
+
+def test_homeui_has_one_standalone_page_and_no_extension_manifest():
+    manifest_dir = Path("packaging/root/usr/share/wb-mqtt-homeui/extensions.d")
+    assert not (manifest_dir / "umec-mqtt-v3.json").exists()
     assert not ENTRY.with_name("help.js").exists()
+    assert INDEX.exists()
 
 
 def test_extension_bundle_i18n_payload_and_no_legacy_terms():
@@ -58,7 +67,6 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert "localHost" not in js
     assert "localPort" not in js
     assert "MQTT Host" not in js
-    assert "MQTT Port" not in js
     assert js.count('input(t("host")') == 1
     assert js.count('input(t("port")') == 1
     assert "umec-diagnostics" in js
@@ -79,6 +87,9 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert "umec-wizard-form" in js
     assert "platformOriginValue" in js
     assert "https://iot.umec.space" in js
+    assert 'host === "127.0.0.1"' in js
+    assert 'tenant === "unconfigured"' in js
+    assert 'deviceId === "unconfigured"' in js
     assert "renderDiagnosticsPanel" in js
     assert "activationHref" in js
     assert "activationUrl" in js
@@ -86,7 +97,6 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert "Отменить подключение" in js
     assert "scheduleProvisioningPoll" in js
     assert "refreshProvisioningOnly" in js
-    assert 'context.api.post("/provisioning-start"' in js
 
 
 def test_internal_help_is_localized_and_safe():

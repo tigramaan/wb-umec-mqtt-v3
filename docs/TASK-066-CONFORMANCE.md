@@ -1,23 +1,26 @@
 # TASK-066 HomeUI Extension Conformance Notes
 
-Release validation targets package version `0.2.12`. These notes include
+Release validation originally targeted package version `0.2.12`; WB-2606 compatibility validation targets `0.4.12`. These notes include
 sanitized completed live evidence; this documentation update itself does not
 deploy, restart, or mutate controller, MQTT, or OpenRemote state.
 
 ## HomeUI Extension
 
-- The package installs a trusted HomeUI extension manifest at
-  `/usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json`.
-- HomeUI route is exactly `integrations/umec-mqtt-v3`.
+- The package installs a stock HomeUI custom-menu entry at
+  `/usr/share/wb-mqtt-homeui/custom-menu/umec-mqtt-v3-navigation.json`
+  and serves the page through the package nginx include.
+- HomeUI route is exactly `integrations/umec-mqtt-v3/`.
 - The extension asset is a same-origin bundled module at
   `/usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js`.
 - The agent exposes its extension API only on
   `/run/wb-umec-mqtt-v3-agent/homeui.sock`.
-- Manifest API allowlist is limited to `GET /status`, `GET /config`,
-  `GET /modules`, `PUT /config`, and `PUT /modules`.
-- Non-GET requests require HomeUI `admin` role. Reads require authenticated
-  HomeUI role context. Missing or wrong `X-Homeui-Extension-Id` and
-  `X-Homeui-User-Role` headers are rejected by the agent.
+- The nginx proxy exposes only the integration API namespace to the agent Unix socket;
+  the agent keeps the same method-level guards for status, config, modules,
+  activation and local identity reset endpoints.
+- Non-GET requests require HomeUI `admin` role. Reads require HomeUI context.
+  WB-2606 systems without configured HomeUI users do not emit `Wb-User-Type`;
+  the nginx include marks that stock open-access mode as admin through an explicit
+  fallback header while keeping the Unix-socket trust boundary.
 - The socket trust boundary is Linux file permissions plus HomeUI backend
   mediation. A process that can connect to the socket can spoof forwarded
   headers, so package/service permissions keep the socket under `/run` with
@@ -106,11 +109,12 @@ deploy, restart, or mutate controller, MQTT, or OpenRemote state.
 
 ## Package
 
-- The agent has one direct HomeUI dependency: `wb-mqtt-homeui (>= 2.238.3)`.
-  `wb-homeui-backend (= 2.238.3)` is selected transitively by that compatible
-  HomeUI package and is not duplicated in the agent's control metadata.
-- The built artifact is `wb-umec-mqtt-v3-agent_0.2.12_all.deb`; do not publish
-  this HomeUI extension package as `0.1.1`.
+- The agent has one direct HomeUI dependency: `wb-mqtt-homeui (>= 2.208.1-wb101)`,
+  matching the stock HomeUI shipped by the current `wb-2606` stable firmware for
+  this WB8 controller. `wb-homeui-backend` remains selected transitively.
+- The built artifact for this compatibility package is
+  `wb-umec-mqtt-v3-agent_0.4.12_all.deb`; do not publish this package as a
+  legacy `0.1.x` artifact.
 - No fallback public port or standalone admin UI is installed.
 - The systemd unit creates `/run/wb-umec-mqtt-v3-agent` for the socket.
 - Fresh configure enables and starts `wb-umec-mqtt-v3-agent.service`; upgrade
@@ -122,10 +126,10 @@ deploy, restart, or mutate controller, MQTT, or OpenRemote state.
 
 ## Completed Live Conformance Evidence
 
-- `wb-umec-mqtt-v3-agent_0.2.12_all.deb` was installed through Debug USB SSH on
-  the physical WirenBoard, upgrading the previously installed `0.2.11`. The
+- `wb-umec-mqtt-v3-agent_0.4.12_all.deb` was installed through Debug USB SSH on
+  the physical WirenBoard after updating the controller to WB-2606. The
   installed artifact SHA-256 is
-  `28309b81ba50d34da54d3068498a65fdc61bd6668bd233af2d4a593491ab7ac6`.
+  `1c971ab421584937bc719ec4a1d02d5e4de854970227b8cc22330c256dc5737d`.
 - After the upgrade, the agent service is active and its HomeUI Unix socket
   exists. The installed entry bundle contains the RU/EN language control and
   has no `local_mqtt`, `localHost`, or `localPort` fields.
@@ -146,7 +150,7 @@ When the UMEC/WB APT source provides the declared dependencies, installation is
 one application artifact and one command:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.2.12_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.4.12_all.deb
 ```
 
 APT selects `wb-mqtt-homeui` and its exact matching `wb-homeui-backend`. The
@@ -165,7 +169,7 @@ solver and breaks Debian upgrade/rollback and package ownership. / Встрое�
 - Local tests/builds cover raw retained WB snapshots for `WB-MSW v.4 137` and
   `CHINT DDSU666`, full refresh semantics, timestamps, `r`/`p` availability,
   preserved last-good values, socket API, role guards, redaction, package
-  manifest, and setup behavior.
+  custom-menu/nginx integration, and setup behavior.
 - Visual acceptance must additionally confirm that English and Russian HomeUI
   locales select the matching initial language, the RU/EN control is compact,
   keyboard operable, and switches every label immediately in both read-only and
@@ -173,7 +177,8 @@ solver and breaks Debian upgrade/rollback and package ownership. / Встрое�
 - Automated browser access to the real HomeUI page at desktop and mobile sizes
   is blocked by its enterprise-network policy, so visual acceptance is not
   passed. Manually open the native WirenBoard HomeUI, use the UMEC MQTT v3 menu
-  item, and confirm the language acceptance point above, no local-MQTT controls,
+  item at `integrations/umec-mqtt-v3/`, and confirm the language acceptance
+  point above, no local-MQTT controls,
   verified role behavior, responsive layout, and module toggle interaction.
 - The completed package, service, bridge, and read-only OpenRemote evidence does
   not complete the full objective or TASK-067.

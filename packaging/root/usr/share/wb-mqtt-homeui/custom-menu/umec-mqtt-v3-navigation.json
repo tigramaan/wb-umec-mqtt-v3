@@ -1,0 +1,13 @@
+{
+  "id": "integrations",
+  "children": [
+    {
+      "id": "umec-mqtt-v3",
+      "url": "integrations/umec-mqtt-v3/",
+      "title": {
+        "ru": "UMEC MQTT v3",
+        "en": "UMEC MQTT v3"
+      }
+    }
+  ]
+}

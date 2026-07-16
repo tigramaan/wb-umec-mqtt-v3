@@ -665,8 +665,13 @@ function activationHref(payload) {
 }
 
 function platformOriginValue(config) {
-  const host = config && config.platform && config.platform.host ? String(config.platform.host) : "iot.umec.space";
-  return host.startsWith("http://") || host.startsWith("https://") ? host : `https://${host}`;
+  const platform = config && config.platform ? config.platform : {};
+  const host = platform.host ? String(platform.host).trim() : "";
+  const tenant = platform.tenant ? String(platform.tenant).trim() : "";
+  const deviceId = platform.device_id ? String(platform.device_id).trim() : "";
+  const isPlaceholder = !host || host === "127.0.0.1" || host === "localhost" || tenant === "unconfigured" || deviceId === "unconfigured";
+  const origin = isPlaceholder ? "iot.umec.space" : host;
+  return origin.startsWith("http://") || origin.startsWith("https://") ? origin : `https://${origin}`;
 }
 
 function readConfigForm(root, target) {

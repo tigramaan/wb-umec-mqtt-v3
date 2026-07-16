@@ -110,6 +110,7 @@ def request(
     body=None,
     raw_body=None,
     extension_id=EXTENSION_ID,
+    role_fallback=None,
     content_type="application/json",
 ):
     payload = raw_body
@@ -124,6 +125,8 @@ def request(
         headers.append(f"X-Homeui-User-Role: {role}")
     if extension_id is not None:
         headers.append(f"X-Homeui-Extension-Id: {extension_id}")
+    if role_fallback is not None:
+        headers.append(f"X-Homeui-User-Role-Fallback: {role_fallback}")
     if (body is not None or raw_body is not None) and content_type is not None:
         headers.append(f"Content-Type: {content_type}")
     raw = ("\r\n".join(headers) + "\r\n\r\n").encode("ascii") + payload
@@ -194,7 +197,10 @@ def test_socket_api_requires_homeui_context_and_redacts(tmp_path):
         assert status == 401
         assert payload["error"]["code"] == "missing_homeui_context"
 
-        status, payload = request(server, "/status", extension_id="other")
+        status, payload = request(server, "/status", role=None, role_fallback="admin")
+        assert status == 200
+
+        status, payload = request(server, "/status", extension_id="other", role_fallback="admin")
         assert status == 401
 
         status, payload = request(server, "/config", role="operator")
