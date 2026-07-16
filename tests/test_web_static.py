@@ -8,6 +8,7 @@ INDEX = ENTRY.with_name("index.html")
 CUSTOM_MENU = Path("packaging/root/usr/share/wb-mqtt-homeui/custom-menu/umec-mqtt-v3-navigation.json")
 NGINX = Path("packaging/root/usr/share/wb-mqtt-homeui/nginx/includes/wb-umec-mqtt-v3-nginx.conf")
 HOMEUI_BRIDGE = ENTRY.with_name("homeui-bridge.js")
+EXTENSION_MANIFEST = Path("packaging/root/usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json")
 
 
 def test_homeui_208_custom_menu_and_nginx_contract():
@@ -17,7 +18,7 @@ def test_homeui_208_custom_menu_and_nginx_contract():
         "children": [
             {
                 "id": "umec-mqtt-v3",
-                "url": "integrations/umec-mqtt-v3/",
+                "url": "integrations/umec-mqtt-v3",
                 "title": {"ru": "UMEC MQTT v3", "en": "UMEC MQTT v3"},
             }
         ],
@@ -63,8 +64,10 @@ def test_homeui_static_artifacts_have_no_admin_fallback():
 
 
 def test_homeui_has_one_standalone_page_without_unsupported_dom_bridge():
-    manifest_dir = Path("packaging/root/usr/share/wb-mqtt-homeui/extensions.d")
-    assert not (manifest_dir / "umec-mqtt-v3.json").exists()
+    assert json.loads(EXTENSION_MANIFEST.read_text(encoding="utf-8")) == {
+        "id": "umec-mqtt-v3",
+        "pagePath": "/integrations/umec-mqtt-v3/",
+    }
     assert not ENTRY.with_name("help.js").exists()
     assert INDEX.exists()
     assert not HOMEUI_BRIDGE.exists()

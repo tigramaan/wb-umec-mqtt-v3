@@ -4,7 +4,7 @@ Section: net
 Priority: optional
 Architecture: all
 Maintainer: UMEC <support@umec.space>
-Depends: python3, python3-paho-mqtt (>= 1.5.1-1), python3-cryptography, systemd, wb-mqtt-homeui (>= 2.208.1-wb101)
+Depends: python3, python3-paho-mqtt (>= 1.5.1-1), python3-cryptography, systemd, wb-mqtt-homeui (>= 2.208.1+wb101.umec1)
 Conflicts: umec-agent
 Replaces: umec-agent
 Description: UMEC MQTT v3 agent for WirenBoard controllers

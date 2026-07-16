@@ -242,7 +242,7 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "lib/systemd/system/wb-umec-mqtt-v3-agent.service" in data_members
     assert data_members["usr/lib/wb-umec-mqtt-v3-agent/check-compatibility"].mode == 0o755
     assert "etc/umec/wb-umec-mqtt-v3-agent.json.example" in data_members
-    assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json" not in data_members
+    assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3-help.json" not in data_members
     assert "usr/share/wb-mqtt-homeui/custom-menu/umec-mqtt-v3-navigation.json" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/homeui-bridge.js" not in data_members
@@ -278,7 +278,7 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert f"Version: {_project_version()}" in control_text
     assert "python3-paho-mqtt (>= 1.5.1-1)" in control_text
     assert "python3-cryptography" in control_text
-    assert "wb-mqtt-homeui (>= 2.208.1-wb101)" in control_text
+    assert "wb-mqtt-homeui (>= 2.208.1+wb101.umec1)" in control_text
     assert "wb-homeui-backend" not in control_text
     assert "python3-paho-mqtt (>= 1.6)" not in control_text
     assert "python3-paho-mqtt (>= 2.0)" not in control_text
@@ -367,7 +367,7 @@ def test_debian_package_apt_dependency_resolution(tmp_path):
 
     old = _simulate_apt_install(deb, fixtures / "old-homeui.Packages", tmp_path / "old")
     assert old.returncode != 0
-    assert "wb-mqtt-homeui (>= 2.208.1-wb101)" in old.stdout + old.stderr
+    assert "wb-mqtt-homeui (>= 2.208.1+wb101.umec1)" in old.stdout + old.stderr
 
 
 def test_debian_package_systemd_entrypoint_runs_from_clean_extracted_tree(tmp_path):
@@ -456,7 +456,7 @@ def test_debian_package_excludes_removed_control_surface(tmp_path):
     assert not any("/api/v1" in name or "/v1" in name for name in data_members)
     menu = _control_member_text(members["data.tar.gz"], "usr/share/wb-mqtt-homeui/custom-menu/umec-mqtt-v3-navigation.json")
     nginx = _control_member_text(members["data.tar.gz"], "usr/share/wb-mqtt-homeui/nginx/includes/wb-umec-mqtt-v3-nginx.conf")
-    assert '"url": "integrations/umec-mqtt-v3/"' in menu
+    assert '"url": "integrations/umec-mqtt-v3"' in menu
     assert "location ^~ /api/integrations/umec-mqtt-v3/" in nginx
     assert 'proxy_set_header X-Homeui-Extension-Id "umec-mqtt-v3";' in nginx
     assert 'proxy_set_header X-Homeui-User-Role-Fallback' not in nginx

@@ -16,8 +16,8 @@ if [ -z "$homeui_version" ]; then
     echo "UMEC: wb-mqtt-homeui is not installed" >&2; exit 78;
   }
 fi
-dpkg --compare-versions "$homeui_version" ge "2.208.1-wb101" || {
-  echo "UMEC: wb-mqtt-homeui $homeui_version is too old; need 2.208.1-wb101 or newer" >&2; exit 78;
+dpkg --compare-versions "$homeui_version" ge "2.208.1+wb101.umec1" || {
+  echo "UMEC: wb-mqtt-homeui $homeui_version lacks the UMEC extension API; need 2.208.1+wb101.umec1 or newer" >&2; exit 78;
 }
 
 for path in \
@@ -26,5 +26,9 @@ for path in \
 do
   [ -d "$root$path" ] || { echo "UMEC: required HomeUI contract path is missing: $path" >&2; exit 78; }
 done
+
+[ -f "$root/usr/lib/wb-homeui/extensions-api-v1" ] || {
+  echo "UMEC: required HomeUI extension API marker is missing" >&2; exit 78;
+}
 
 echo "UMEC compatibility: wb-2606, $TARGET, HomeUI $homeui_version"
