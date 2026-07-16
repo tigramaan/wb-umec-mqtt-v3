@@ -1,6 +1,6 @@
 [project]
 name = "wb-umec-mqtt-v3-agent"
-version = "0.5.13"
+version = "0.5.14"
 description = "WirenBoard UMEC MQTT v3 agent"
 requires-python = ">=3.9"
 dependencies = [

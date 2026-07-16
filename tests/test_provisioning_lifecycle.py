@@ -27,8 +27,8 @@ class Client:
     def authorize(self, _metadata):
         return DeviceAuthorization(
             "device-secret",
-            "ABCD",
-            "https://iot.example/activate?user_code=ABCD",
+            "ABCD-EFGH",
+            "https://iot.example/activate?user_code=ABCD-EFGH",
             60,
             1,
         )
@@ -40,7 +40,7 @@ class Client:
         return "memory-token"
 
     def create_browser_session(self, _discovery, user_code):
-        assert user_code == "ABCD"
+        assert user_code == "ABCD-EFGH"
         return BrowserSession("12345678-1234-4123-8123-123456789abc", "a" * 43)
 
     def exchange(self, _discovery, token, csr, key, browser_session_id=None):
@@ -121,7 +121,9 @@ def test_reset_cancels_in_progress_device_flow(tmp_path):
     status = coordinator.start("https://iot.example")
     assert status["state"] == "discovering"
     assert entered_poll_wait.wait(2)
-    assert coordinator.public_status()["state"] == "awaiting_user"
+    status = coordinator.public_status()
+    assert status["state"] == "awaiting_user"
+    assert status["activationUrl"] == "https://iot.example/activate?user_code=ABCD-EFGH#activation_handle=" + "a" * 43
     assert coordinator.reset()["state"] == "unconfigured"
     release_poll_wait.set()
     assert coordinator.public_status()["state"] == "unconfigured"

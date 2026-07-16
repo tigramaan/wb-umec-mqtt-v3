@@ -5,6 +5,7 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
+from urllib.parse import quote
 
 from .provisioning_client import ProvisioningClient, ProvisioningHttpError
 from .provisioning_contracts import ContractError, normalize_origin
@@ -91,7 +92,7 @@ class ProvisioningCoordinator:
             expires_at = self.clock() + auth.expires_in
             self.store.save_pending(PendingGrant(origin, auth.device_code, expires_at, auth.interval, browser.session_id))
             if not self._set(operation_id, "awaiting_user", user_code=auth.user_code, verification_uri_complete=auth.verification_uri_complete,
-                             activation_url=origin + "/activate#activation_handle=" + browser.handle, expires_at=expires_at, error_code=None): return
+                             activation_url=origin + "/activate?user_code=" + quote(auth.user_code, safe="-") + "#activation_handle=" + browser.handle, expires_at=expires_at, error_code=None): return
             interval = auth.interval
             while self.clock() < expires_at:
                 self.sleeper(interval)
