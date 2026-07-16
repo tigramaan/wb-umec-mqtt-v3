@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
+import json
 import gzip
 import io
 import os
@@ -29,6 +31,7 @@ def version() -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build Debian package without dpkg")
     parser.add_argument("--output-dir", default=str(ROOT / "dist"))
+    parser.add_argument("--manifest", help="write reproducibility/provenance JSON (defaults next to the package)")
     args = parser.parse_args()
 
     out_dir = Path(args.output_dir)
@@ -47,7 +50,10 @@ def main() -> None:
         data_tar = _tar_gz(data_root, ".")
         _write_deb(package_path, control_tar, data_tar)
 
+    manifest_path = Path(args.manifest) if args.manifest else out_dir / f"{PACKAGE}_{version()}_all.build-manifest.json"
+    _write_manifest(manifest_path, package_path)
     print(package_path)
+    print(manifest_path)
 
 
 def _stage_data(data_root: Path) -> None:
@@ -161,6 +167,27 @@ def _write_ar_member(fh, name: str, data: bytes) -> None:
     fh.write(data)
     if len(data) % 2:
         fh.write(b"\n")
+
+
+def _write_manifest(path: Path, package_path: Path) -> None:
+    """Record immutable source metadata and hashes without source contents."""
+    inputs = {}
+    for relative_root in ("packaging/debian", "packaging/root", "src/umec_agent"):
+        root = ROOT / relative_root
+        for source_path in sorted(candidate for candidate in root.rglob("*") if candidate.is_file()):
+            inputs[source_path.relative_to(ROOT).as_posix()] = _sha256(source_path)
+    inputs["pyproject.toml"] = _sha256(ROOT / "pyproject.toml")
+    manifest = {"schema_version": 1, "package": PACKAGE, "version": version(), "architecture": "all", "source_date_epoch": SOURCE_DATE_EPOCH, "source": {"revision": _git("rev-parse", "HEAD"), "tag": _git("describe", "--tags", "--exact-match"), "clean": _git("status", "--porcelain") == ""}, "artifact": {"filename": package_path.name, "sha256": _sha256(package_path), "size": package_path.stat().st_size}, "inputs_sha256": inputs}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+def _git(*args: str) -> str | None:
+    import subprocess
+    result = subprocess.run(["git", *args], cwd=ROOT, check=False, text=True, capture_output=True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 if __name__ == "__main__":

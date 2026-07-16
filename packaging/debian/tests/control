@@ -1,3 +1,7 @@
 Tests: clean-install
 Depends: @, curl
-Restrictions: needs-root, isolation-machine
+Restrictions: needs-root, isolation-machine, skippable
+
+Tests: package-lifecycle
+Depends: @, python3, python3-pytest, apt
+Restrictions: superficial

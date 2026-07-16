@@ -7,6 +7,8 @@ fi
 
 if [ "$1" = "purge" ]; then
   rm -rf /var/lib/wb-umec-mqtt-v3-agent
+  rm -f /etc/umec/wb-umec-mqtt-v3-agent.json
+  rm -f /etc/umec/wb-umec-mqtt-v3-agent.secret.json
 fi
 
 exit 0

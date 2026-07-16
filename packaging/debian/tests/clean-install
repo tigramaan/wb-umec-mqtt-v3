@@ -1,5 +1,11 @@
 #!/bin/sh
 set -eu
+
+if [ "${WB_ACCEPT_PHYSICAL_CLEAN_INSTALL:-0}" != "1" ]; then
+  echo "physical clean-install gate is not accepted; set WB_ACCEPT_PHYSICAL_CLEAN_INSTALL=1 on an approved controller" >&2
+  exit 77
+fi
+
 systemctl is-enabled wb-umec-mqtt-v3-agent.service
 systemctl is-active wb-umec-mqtt-v3-agent.service
 nginx -t
