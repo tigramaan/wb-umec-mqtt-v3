@@ -348,6 +348,14 @@ def test_postinst_service_management_failures_are_nonfatal(tmp_path):
     assert commands[-1] == "rm <-rf> </usr/lib/python3/dist-packages/umec_agent/__pycache__>"
 
 
+def test_postrm_purge_removes_atomic_configuration_state():
+    postrm = Path("packaging/debian/postrm").read_text(encoding="utf-8")
+
+    assert 'if [ "$1" = "purge" ]; then' in postrm
+    assert "rm -f /etc/umec/.wb-umec-mqtt-v3-agent.json.current" in postrm
+    assert "rm -rf /etc/umec/.wb-umec-mqtt-v3-agent.json.generations" in postrm
+
+
 def test_debian_package_apt_dependency_resolution(tmp_path):
     out = tmp_path / "dist"
     deb = _built_deb(out)
