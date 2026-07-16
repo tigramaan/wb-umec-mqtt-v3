@@ -73,7 +73,7 @@ const messages = {
     ,platformOrigin: "HTTPS platform address", continue: "Continue", activate: "Open activation page",
     activationCode: "Activation code", resetLocal: "Disconnect device", provisioning: "Device activation",
     connectedManual: "Connected with an existing local profile", diagnostics: "Advanced diagnostics", authMode: "Authentication", passwordProfile: "Username/password", mtlsProfile: "Client certificate", d2pAck: "Telemetry ACK",
-    mainTab: "Connection and devices", helpTab: "Help", helpTitle: "Connect a device or gateway to UMEC MQTT v3",
+    mainTab: "Connection", devicesTab: "Devices", helpTab: "Help", helpTitle: "Connect a device or gateway to UMEC MQTT v3",
     helpIntro: "Enter one HTTPS platform address, approve the displayed Device Authorization code, and the device securely obtains its own MQTT identity.",
     helpIdentityTitle: "Device and platform identity", helpIdentity: "This WirenBoard package reports the physical gateway identity. The platform binds it and issues the logical UMEC MQTT v3 device ID; do not invent that ID in HomeUI.",
     helpOperatorTitle: "Operator", helpOperator: "Install the approved package, open this integration, complete device activation, select physical devices and their controls, then confirm that local and platform MQTT are connected.",
@@ -160,7 +160,7 @@ const messages = {
     ,platformOrigin: "HTTPS-адрес платформы", continue: "Продолжить", activate: "Открыть страницу активации",
     activationCode: "Код активации", resetLocal: "Отключить устройство", provisioning: "Активация устройства",
     connectedManual: "Подключено существующим локальным профилем", diagnostics: "Расширенная диагностика", authMode: "Аутентификация", passwordProfile: "Логин/пароль", mtlsProfile: "Клиентский сертификат", d2pAck: "ACK телеметрии",
-    mainTab: "Подключение и устройства", helpTab: "Помощь", helpTitle: "Подключение устройства или шлюза к UMEC MQTT v3",
+    mainTab: "Подключение", devicesTab: "Устройства", helpTab: "Помощь", helpTitle: "Подключение устройства или шлюза к UMEC MQTT v3",
     helpIntro: "Введите один HTTPS-адрес платформы и подтвердите показанный Device Authorization код: устройство безопасно получит собственную MQTT identity.",
     helpIdentityTitle: "Идентичность устройства и платформы", helpIdentity: "Этот пакет WirenBoard сообщает физическую идентичность шлюза. Платформа связывает её и выдаёт логический UMEC MQTT v3 device ID; не придумывайте этот ID в HomeUI.",
     helpOperatorTitle: "Оператор", helpOperator: "Установите утверждённый пакет, откройте эту интеграцию, выполните активацию, выберите физические устройства и каналы, затем проверьте подключение local и platform MQTT.",
@@ -413,7 +413,7 @@ function mount(root, context) {
   </div>`;
 
   const tabs = () => `<nav class="umec-tabs" aria-label="UMEC MQTT v3">
-    <button type="button" data-tab="main" class="${state.activeTab === "main" ? "umec-tab-active" : "umec-secondary"}">${escapeHtml(t("mainTab"))}</button>
+    <button type="button" data-tab="main" class="${state.activeTab === "main" ? "umec-tab-active" : "umec-secondary"}">${escapeHtml(t(mainTabKey(state)))}</button>
     <button type="button" data-tab="help" class="${state.activeTab === "help" ? "umec-tab-active" : "umec-secondary"}">${escapeHtml(t("helpTab"))}</button>
   </nav>`;
 
@@ -613,6 +613,7 @@ function mount(root, context) {
 function provisioningStatusPanel(p, state, t, context) {
   if (state.provisioningUnavailable) return `<p class="umec-readonly" role="status">${escapeHtml(t("provisioningUnavailable"))}</p>`;
   if (!p) return "";
+  const connected = hasProvisionedIdentity(p, state.status);
   const wizard = isProvisioningWizardState(p, state.status);
   const statusText = provisioningStatusText(p, t);
   const originValue = platformOriginValue(state.config);
@@ -620,11 +621,11 @@ function provisioningStatusPanel(p, state, t, context) {
   const form = p.state === "unconfigured"
     ? `<form id="umec-provisioning-form" class="umec-wizard-form"><label><span>${escapeHtml(t("platformOrigin"))}</span><input name="origin" type="url" required value="${escapeHtml(originValue)}" placeholder="https://iot.umec.space"><small>${escapeHtml(t("defaultPlatform"))}</small></label><button ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t(terminalFailure ? "newCode" : "continue"))}</button></form>`
     : "";
-  const activation = p.userCode
+  const activation = !connected && p.userCode
     ? `<div class="umec-activation-code"><span>${escapeHtml(t("activationCode"))}</span><b>${escapeHtml(p.userCode)}</b></div><a class="umec-button" target="_blank" rel="noopener noreferrer" href="${escapeHtml(activationHref(p))}">${escapeHtml(t("activate"))}</a><p>${escapeHtml(t("wizardPending"))}</p>`
     : "";
   const steps = wizard ? `<ol class="umec-wizard-steps"><li>${escapeHtml(t("wizardStepPlatform"))}</li><li>${escapeHtml(t("wizardStepApprove"))}</li><li>${escapeHtml(t("wizardStepConnect"))}</li></ol>` : "";
-  const reset = !wizard && p.state !== "unconfigured"
+  const reset = connected
     ? `<button type="button" data-reset-provisioning ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t("resetLocal"))}</button>`
     : "";
   return `<section class="umec-section ${wizard ? "umec-provisioning-wizard" : ""}"><h3>${escapeHtml(t("provisioning"))}</h3>
@@ -657,6 +658,16 @@ function isProvisioningWizardState(p, status) {
   if (p.state === "connected_manual_or_imported" || p.state === "connected" || p.state === "provisioned") return false;
   if (status && status.platformMqttConnected) return false;
   return p.state === "unconfigured" || ["discovering", "authorizing", "awaiting_user", "authorized", "exchanging", "mqtt_connecting"].includes(p.state);
+}
+
+function hasProvisionedIdentity(p, status) {
+  if (!p) return Boolean(status && status.platformMqttConnected);
+  return Boolean(status && status.platformMqttConnected)
+    || ["connected_manual_or_imported", "connected", "provisioned"].includes(p.state);
+}
+
+function mainTabKey(state) {
+  return hasProvisionedIdentity(state.provisioning, state.status) ? "devicesTab" : "mainTab";
 }
 
 function provisioningStatusText(payload, t) {

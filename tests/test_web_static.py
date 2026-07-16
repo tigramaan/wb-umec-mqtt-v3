@@ -104,7 +104,11 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert "integrations/umec-mqtt-v3-help" not in js
     assert "renderHelpView" in js
     assert 'data-tab="help"' in js
+    assert 't(mainTabKey(state))' in js
+    assert 'devicesTab: "Devices"' in js
+    assert 'devicesTab: "Устройства"' in js
     assert "isProvisioningWizardState" in js
+    assert "hasProvisionedIdentity" in js
     assert "umec-wizard-form" in js
     assert 't(terminalFailure ? "newCode" : "continue")' in js
     assert ".umec-wizard-form{display:flex;flex-direction:column;align-items:flex-start" in js
