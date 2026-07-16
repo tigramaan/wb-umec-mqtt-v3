@@ -115,6 +115,8 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert 'data-tab="help"' in js
     assert "isProvisioningWizardState" in js
     assert "umec-wizard-form" in js
+    assert 't(terminalFailure ? "newCode" : "continue")' in js
+    assert ".umec-wizard-form{display:flex;flex-direction:column;align-items:flex-start" in js
     assert "platformOriginValue" in js
     assert "https://iot.umec.space" in js
     assert 'host === "127.0.0.1"' in js

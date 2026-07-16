@@ -28,7 +28,7 @@ class ProvisioningStore:
         self.candidate = root / "candidate"
 
     def save_pending(self, pending: PendingGrant) -> None:
-        self._atomic_json(self.pending_path, asdict(pending), 0o600)
+        self._atomic_json(self.pending_path, {key: value for key, value in asdict(pending).items() if value is not None}, 0o600)
 
     def load_pending(self, now: float) -> PendingGrant | None:
         try:
