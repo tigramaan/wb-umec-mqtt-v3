@@ -12,19 +12,12 @@ case "${1:-}" in
     if command -v systemctl >/dev/null 2>&1; then
       systemctl daemon-reload || true
     fi
-    # dpkg removes the package-owned manifest and nginx include. Refresh the
-    # stock services so users do not retain a dead integration menu item.
+    # dpkg removes the package-owned native manifest. Refresh HomeUI so users
+    # do not retain a dead integration menu item.
     if [ "$systemd_running" = "1" ]; then
       systemctl restart wb-homeui-backend.service >/dev/null || true
     elif command -v deb-systemd-invoke >/dev/null 2>&1; then
       deb-systemd-invoke restart wb-homeui-backend.service >/dev/null || true
-    fi
-    if command -v nginx >/dev/null 2>&1; then
-      if [ "$systemd_running" = "1" ]; then
-        nginx -t >/dev/null 2>&1 && (systemctl reload nginx.service >/dev/null 2>&1 || systemctl restart nginx.service >/dev/null 2>&1) || true
-      elif command -v deb-systemd-invoke >/dev/null 2>&1; then
-        nginx -t >/dev/null 2>&1 && deb-systemd-invoke reload nginx.service >/dev/null 2>&1 || true
-      fi
     fi
     ;;
 esac

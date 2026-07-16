@@ -1,6 +1,7 @@
 import ast
 import gzip
 import io
+import json
 import os
 import re
 import shutil
@@ -261,10 +262,10 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "etc/umec/wb-umec-mqtt-v3-agent.json.example" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3-help.json" not in data_members
-    assert "usr/share/wb-mqtt-homeui/custom-menu/umec-mqtt-v3-navigation.json" in data_members
+    assert "usr/share/wb-mqtt-homeui/custom-menu/umec-mqtt-v3-navigation.json" not in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/homeui-bridge.js" not in data_members
-    assert "usr/share/wb-mqtt-homeui/nginx/includes/wb-umec-mqtt-v3-nginx.conf" in data_members
-    assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/index.html" in data_members
+    assert "usr/share/wb-mqtt-homeui/nginx/includes/wb-umec-mqtt-v3-nginx.conf" not in data_members
+    assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/index.html" not in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/help.js" not in data_members
     agent_service_text = _control_member_text(
@@ -295,7 +296,7 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert f"Version: {_project_version()}" in control_text
     assert "python3-paho-mqtt (>= 1.5.1-1)" in control_text
     assert "python3-cryptography" in control_text
-    assert "wb-mqtt-homeui (>= 2.208.1+wb101.umec1)" in control_text
+    assert "wb-mqtt-homeui (= 2.238.4)" in control_text
     assert "wb-homeui-backend" not in control_text
     assert "python3-paho-mqtt (>= 1.6)" not in control_text
     assert "python3-paho-mqtt (>= 2.0)" not in control_text
@@ -402,15 +403,13 @@ def test_prerm_upgrade_stops_but_does_not_disable_service(tmp_path):
     assert commands == ["deb-systemd-invoke <stop> <wb-umec-mqtt-v3-agent.service>"]
 
 
-def test_postrm_remove_refreshes_stock_homeui_and_nginx(tmp_path):
+def test_postrm_remove_refreshes_native_homeui_registry(tmp_path):
     result, commands = _run_lifecycle_script(tmp_path, "postrm", "remove", systemd_running="1")
 
     assert result.returncode == 0, result.stderr
     assert commands == [
         "systemctl <daemon-reload>",
         "systemctl <restart> <wb-homeui-backend.service>",
-        "nginx <-t>",
-        "systemctl <reload> <nginx.service>",
     ]
 
 
@@ -418,13 +417,11 @@ def test_postrm_purge_refreshes_stock_services_then_removes_identity(tmp_path):
     result, commands = _run_lifecycle_script(tmp_path, "postrm", "purge", systemd_running="1")
 
     assert result.returncode == 0, result.stderr
-    assert commands[:4] == [
+    assert commands[:2] == [
         "systemctl <daemon-reload>",
         "systemctl <restart> <wb-homeui-backend.service>",
-        "nginx <-t>",
-        "systemctl <reload> <nginx.service>",
     ]
-    assert commands[4:] == [
+    assert commands[2:] == [
         "deb-systemd-helper <disable> <wb-umec-mqtt-v3-agent.service>",
         "rm <-rf> </var/lib/wb-umec-mqtt-v3-agent>",
         "rm <-f> </etc/umec/wb-umec-mqtt-v3-agent.json>",
@@ -445,7 +442,7 @@ def test_debian_package_apt_dependency_resolution(tmp_path):
 
     old = _simulate_apt_install(deb, fixtures / "old-homeui.Packages", tmp_path / "old")
     assert old.returncode != 0
-    assert "wb-mqtt-homeui (>= 2.208.1+wb101.umec1)" in old.stdout + old.stderr
+    assert "wb-mqtt-homeui (= 2.238.4)" in old.stdout + old.stderr
 
 
 def test_debian_package_systemd_entrypoint_runs_from_clean_extracted_tree(tmp_path):
@@ -532,21 +529,12 @@ def test_debian_package_excludes_removed_control_surface(tmp_path):
 
     assert not any(path in data_members for path in REMOVED_PACKAGE_PATHS)
     assert not any("/api/v1" in name or "/v1" in name for name in data_members)
-    menu = _control_member_text(members["data.tar.gz"], "usr/share/wb-mqtt-homeui/custom-menu/umec-mqtt-v3-navigation.json")
-    nginx = _control_member_text(members["data.tar.gz"], "usr/share/wb-mqtt-homeui/nginx/includes/wb-umec-mqtt-v3-nginx.conf")
-    assert '"url": "integrations/umec-mqtt-v3"' in menu
-    assert "location ^~ /api/integrations/umec-mqtt-v3/" in nginx
-    assert 'proxy_set_header X-Homeui-Extension-Id "umec-mqtt-v3";' in nginx
-    assert 'proxy_set_header X-Homeui-User-Role-Fallback' not in nginx
-    assert 'set $umec_homeui_user_role "admin";' in nginx
-    assert "sub_filter" not in nginx
-    index = _control_member_text(members["data.tar.gz"], "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/index.html")
-    assert "__UMEC_PACKAGE_VERSION__" not in index
-    assert f'import UmecPage from "./entry.js?v={_project_version()}"' in index
-    assert "isAdmin: true" not in index
-    assert "X-Homeui-User-Role-Fallback" not in index
-    assert "homeui-bridge.js" not in index
-    assert "proxy_pass http://unix:/run/wb-umec-mqtt-v3-agent/homeui.sock:/;" in nginx
+    manifest = json.loads(_control_member_text(
+        members["data.tar.gz"], "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json"
+    ))
+    assert manifest["contract_version"] == 1
+    assert manifest["minimum_write_role"] == "admin"
+    assert manifest["socket"] == "/run/wb-umec-mqtt-v3-agent/homeui.sock"
     lowered_control = control_text.lower()
     assert not any(term.lower() in lowered_control for term in REMOVED_METADATA_TERMS)
 

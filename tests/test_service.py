@@ -1414,6 +1414,7 @@ def test_webui_health_and_status_remain_available_while_platform_connecting(tmp_
     svc.platform_client = FakeClient()
     svc._connect_clients()
     svc.http_server.start()
+    svc.http_server.trusted_peer_uid = os.getuid()
     try:
         status, payload = _http_json(svc.http_server, "/healthz", role=None)
         assert status == 200
@@ -1513,6 +1514,7 @@ def _http_json(server, path, *, method="GET", role="admin", body=None):
         f"{method} {path} HTTP/1.1",
         "Host: extension.local",
         "X-Homeui-Extension-Id: umec-mqtt-v3",
+        "X-Homeui-Extension-Contract: 1",
         f"Content-Length: {len(data)}",
     ]
     if role is not None:
@@ -1549,6 +1551,7 @@ def test_homeui_save_updates_platform_and_ignores_internal_settings(tmp_path):
     svc.local_client = FakeClient()
     svc.platform_client = FakeClient()
     svc.http_server.start()
+    svc.http_server.trusted_peer_uid = os.getuid()
     try:
         status, payload = _http_json(
             svc.http_server,

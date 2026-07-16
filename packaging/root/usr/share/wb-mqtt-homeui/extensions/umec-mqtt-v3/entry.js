@@ -217,6 +217,7 @@ function UmecPage(context) {
 }
 
 function mount(root, context) {
+  const isAdmin = context.contractVersion === 1 && context.role === "admin";
   const initialLanguage = "ru";
   const state = {
     status: null,
@@ -272,7 +273,7 @@ function mount(root, context) {
 
   const saveConfig = async (event) => {
     event.preventDefault();
-    if (!context.isAdmin) return;
+    if (!isAdmin) return;
     state.saving = true;
     state.messageKey = "";
     readConfigForm(root, state.form);
@@ -303,7 +304,7 @@ function mount(root, context) {
   };
 
   const toggleModule = async (id, published) => {
-    if (!context.isAdmin) return;
+    if (!isAdmin) return;
     state.saving = true;
     state.messageKey = "";
     render();
@@ -341,7 +342,7 @@ function mount(root, context) {
   };
 
   const saveControls = async () => {
-    if (!context.isAdmin || !state.selectedDevice) return;
+    if (!isAdmin || !state.selectedDevice) return;
     readControlForm(root, state.controls);
     state.saving = true;
     state.messageKey = "";
@@ -412,7 +413,7 @@ function mount(root, context) {
   };
 
   const bulkSelect = (selected) => {
-    if (!context.isAdmin) return;
+    if (!isAdmin) return;
     readControlForm(root, state.controls);
     const visibleIds = new Set(visibleControls().map((control) => control.id));
     state.controls.forEach((control) => {
@@ -464,7 +465,7 @@ function mount(root, context) {
           <div class="umec-wizard-intro"><h3>${escapeHtml(t("wizardTitle"))}</h3><p>${escapeHtml(t("wizardIntro"))}</p></div>
         </section>
         ${provisioningPanel}
-        ${statusMessage(state, t, context.isAdmin)}
+        ${statusMessage(state, t, isAdmin)}
       `;
     }
     const authMode = state.config.platform.mtls_configured ? t("mtlsProfile") : t("passwordProfile");
@@ -504,10 +505,10 @@ function mount(root, context) {
         </div>
         <div class="umec-table umec-device-table" role="table">
           <div class="umec-row umec-device-row umec-head" role="row"><span>${t("name")}</span><span>${t("model")}</span><span>${t("stableId")}</span><span>${t("type")}</span><span>${t("published")}</span><span>${t("controls")}</span></div>
-          ${visible.map((item) => deviceRow(item, t, context.isAdmin, state.saving)).join("")}
+          ${visible.map((item) => deviceRow(item, t, isAdmin, state.saving)).join("")}
         </div>
       </section>
-      ${statusMessage(state, t, context.isAdmin)}
+      ${statusMessage(state, t, isAdmin)}
     `;
   };
 
@@ -534,20 +535,20 @@ function mount(root, context) {
         <div class="umec-toolbar umec-control-toolbar">
           <label class="umec-visually-hidden" for="umec-control-search">${escapeHtml(t("searchControls"))}</label>
           <input id="umec-control-search" name="controlSearch" placeholder="${escapeHtml(t("searchControls"))}" value="${escapeHtml(state.controlSearch)}">
-          <button type="button" class="umec-secondary" data-select-all ${!context.isAdmin || state.saving ? "disabled" : ""}>${escapeHtml(t("selectAll"))}</button>
-          <button type="button" class="umec-secondary" data-clear-selection ${!context.isAdmin || state.saving ? "disabled" : ""}>${escapeHtml(t("clearSelection"))}</button>
+          <button type="button" class="umec-secondary" data-select-all ${!isAdmin || state.saving ? "disabled" : ""}>${escapeHtml(t("selectAll"))}</button>
+          <button type="button" class="umec-secondary" data-clear-selection ${!isAdmin || state.saving ? "disabled" : ""}>${escapeHtml(t("clearSelection"))}</button>
         </div>
-        ${!context.isAdmin ? `<p class="umec-readonly">${escapeHtml(t("operatorReadOnly"))}</p>` : ""}
+        ${!isAdmin ? `<p class="umec-readonly">${escapeHtml(t("operatorReadOnly"))}</p>` : ""}
         ${state.loadingControls ? `<p role="status">${escapeHtml(t("loading"))}</p>` : `
           <div class="umec-table umec-controls-table" role="table">
             <div class="umec-row umec-control-row umec-head" role="row"><span>${t("publish")}</span><span>${t("name")}</span><span>${t("stableId")}</span><span>${t("type")}</span><span>${t("liveState")}</span><span>${t("threshold")}</span><span>${t("heartbeat")}</span></div>
-            ${controls.map((control) => controlRow(control, t, context.isAdmin, state.saving, Boolean(state.selectedDevice.online))).join("")}
+            ${controls.map((control) => controlRow(control, t, isAdmin, state.saving, Boolean(state.selectedDevice.online))).join("")}
           </div>
           ${controls.length ? "" : `<p class="umec-empty" role="status">${escapeHtml(emptyDiagnostic)}</p>`}
-          <div class="umec-actions"><button type="button" data-save-controls ${!context.isAdmin || state.saving ? "disabled" : ""}>${escapeHtml(state.saving ? t("loading") : t("save"))}</button></div>
+          <div class="umec-actions"><button type="button" data-save-controls ${!isAdmin || state.saving ? "disabled" : ""}>${escapeHtml(state.saving ? t("loading") : t("save"))}</button></div>
         `}
       </section>
-      ${statusMessage(state, t, context.isAdmin)}
+      ${statusMessage(state, t, isAdmin)}
     `;
   };
 
@@ -640,6 +641,7 @@ function mount(root, context) {
 }
 
 function provisioningStatusPanel(p, state, t, context) {
+  const isAdmin = context.contractVersion === 1 && context.role === "admin";
   if (state.provisioningUnavailable) return `<p class="umec-readonly" role="status">${escapeHtml(t("provisioningUnavailable"))}</p>`;
   if (!p) return "";
   const connected = hasProvisionedIdentity(p, state.status);
@@ -648,14 +650,14 @@ function provisioningStatusPanel(p, state, t, context) {
   const originValue = platformOriginValue(state.config);
   const terminalFailure = p.state === "unconfigured" && Boolean(p.errorCode);
   const form = p.state === "unconfigured"
-    ? `<form id="umec-provisioning-form" class="umec-wizard-form"><label><span>${escapeHtml(t("platformOrigin"))}</span><input name="origin" type="url" required value="${escapeHtml(originValue)}" placeholder="https://iot.umec.space"><small>${escapeHtml(t("defaultPlatform"))}</small></label><button ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t(terminalFailure ? "newCode" : "continue"))}</button></form>`
+    ? `<form id="umec-provisioning-form" class="umec-wizard-form"><label><span>${escapeHtml(t("platformOrigin"))}</span><input name="origin" type="url" required value="${escapeHtml(originValue)}" placeholder="https://iot.umec.space"><small>${escapeHtml(t("defaultPlatform"))}</small></label><button ${!isAdmin ? "disabled" : ""}>${escapeHtml(t(terminalFailure ? "newCode" : "continue"))}</button></form>`
     : "";
   const activation = !connected && p.userCode
     ? `<div class="umec-activation-code"><span>${escapeHtml(t("activationCode"))}</span><b>${escapeHtml(p.userCode)}</b></div><a class="umec-button" target="_blank" rel="noopener noreferrer" href="${escapeHtml(activationHref(p))}">${escapeHtml(t("activate"))}</a><p>${escapeHtml(t("wizardPending"))}</p>`
     : "";
   const steps = wizard ? `<ol class="umec-wizard-steps"><li>${escapeHtml(t("wizardStepPlatform"))}</li><li>${escapeHtml(t("wizardStepApprove"))}</li><li>${escapeHtml(t("wizardStepConnect"))}</li></ol>` : "";
   const reset = connected
-    ? `<button type="button" data-reset-provisioning ${!context.isAdmin ? "disabled" : ""}>${escapeHtml(t("resetLocal"))}</button>`
+    ? `<button type="button" data-reset-provisioning ${!isAdmin ? "disabled" : ""}>${escapeHtml(t("resetLocal"))}</button>`
     : "";
   return `<section class="umec-section ${wizard ? "umec-provisioning-wizard" : ""}"><h3>${escapeHtml(t("provisioning"))}</h3>
     ${steps}<p role="status">${escapeHtml(statusText)}</p>${activation}${form}${reset}
@@ -663,21 +665,22 @@ function provisioningStatusPanel(p, state, t, context) {
 }
 
 function renderDiagnosticsPanel(state, t, context) {
+  const isAdmin = context.contractVersion === 1 && context.role === "admin";
   return `<details class="umec-section umec-diagnostics">
     <summary>${escapeHtml(t("diagnostics"))}</summary>
     <form id="umec-config-form">
       <h3>${escapeHtml(t("connection"))}</h3>
       <div class="umec-form-grid">
-        ${input(t("host"), "platformHost", state.form.platformHost, context.isAdmin)}
-        ${input(t("port"), "platformPort", state.form.platformPort, context.isAdmin, "number")}
-        ${input(t("tenant"), "tenant", state.form.tenant, context.isAdmin)}
-        ${input(t("deviceId"), "deviceId", state.form.deviceId, context.isAdmin)}
-        ${selectInput(t("transport"), "transport", [["tcp", t("secureTcp")], ["websocket", t("secureWebsocket")]], state.form.transport, context.isAdmin)}
-        ${selectInput(t("protocolVersion"), "protocolVersion", [["3.1.1", "3.1.1"], ["5.0", "5.0"]], state.form.protocolVersion, context.isAdmin)}
-        ${state.form.transport === "websocket" ? input(t("websocketPath"), "websocketPath", state.form.websocketPath, context.isAdmin) : ""}
+        ${input(t("host"), "platformHost", state.form.platformHost, isAdmin)}
+        ${input(t("port"), "platformPort", state.form.platformPort, isAdmin, "number")}
+        ${input(t("tenant"), "tenant", state.form.tenant, isAdmin)}
+        ${input(t("deviceId"), "deviceId", state.form.deviceId, isAdmin)}
+        ${selectInput(t("transport"), "transport", [["tcp", t("secureTcp")], ["websocket", t("secureWebsocket")]], state.form.transport, isAdmin)}
+        ${selectInput(t("protocolVersion"), "protocolVersion", [["3.1.1", "3.1.1"], ["5.0", "5.0"]], state.form.protocolVersion, isAdmin)}
+        ${state.form.transport === "websocket" ? input(t("websocketPath"), "websocketPath", state.form.websocketPath, isAdmin) : ""}
         ${field(t("mtls"), state.config.platform.mtls_configured ? t("configured") : t("notConfigured"))}
       </div>
-      <button type="submit" ${!context.isAdmin || state.saving ? "disabled" : ""}>${escapeHtml(state.saving ? t("loading") : t("save"))}</button>
+      <button type="submit" ${!isAdmin || state.saving ? "disabled" : ""}>${escapeHtml(state.saving ? t("loading") : t("save"))}</button>
     </form>
   </details>`;
 }

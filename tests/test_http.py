@@ -5,7 +5,7 @@ from pathlib import Path
 
 from umec_agent.config import AgentConfig, LocalMqttConfig, PlatformMqttConfig, WebUiConfig
 from umec_agent.config_pair_store import load_config_pair
-from umec_agent.http import EXTENSION_ID, UmecHomeUiSocketServer
+from umec_agent.http import EXTENSION_CONTRACT_VERSION, EXTENSION_ID, UmecHomeUiSocketServer
 
 
 def config(socket_path):
@@ -62,6 +62,7 @@ def start_server(tmp_path, provisioning=None, platform_connected=False):
         modules_provider=lambda: [{"stableId": "wb-msw-v4_137", "published": True, "type": "physical"}],
         controls_provider=controls_provider,
         provisioning=provisioning,
+        trusted_peer_uid=os.getuid(),
     )
     holder["server"] = server
     server.start()
@@ -110,6 +111,7 @@ def request(
     body=None,
     raw_body=None,
     extension_id=EXTENSION_ID,
+    contract_version=EXTENSION_CONTRACT_VERSION,
     role_fallback=None,
     content_type="application/json",
 ):
@@ -125,6 +127,8 @@ def request(
         headers.append(f"X-Homeui-User-Role: {role}")
     if extension_id is not None:
         headers.append(f"X-Homeui-Extension-Id: {extension_id}")
+    if contract_version is not None:
+        headers.append(f"X-Homeui-Extension-Contract: {contract_version}")
     if role_fallback is not None:
         headers.append(f"X-Homeui-User-Role-Fallback: {role_fallback}")
     if (body is not None or raw_body is not None) and content_type is not None:
@@ -193,6 +197,12 @@ def test_reset_local_identity_removes_platform_credentials_and_profile(tmp_path)
 def test_socket_api_requires_homeui_context_and_redacts(tmp_path):
     server = start_server(tmp_path)
     try:
+        server.trusted_peer_uid = os.getuid() + 1
+        status, payload = request(server, "/status", role="admin")
+        assert status == 401
+        assert payload["error"]["code"] == "untrusted_homeui_peer"
+        server.trusted_peer_uid = os.getuid()
+
         status, payload = request(server, "/status", role=None)
         assert status == 401
         assert payload["error"]["code"] == "missing_homeui_context"
@@ -204,6 +214,14 @@ def test_socket_api_requires_homeui_context_and_redacts(tmp_path):
         status, payload = request(server, "/status", role="administrator")
         assert status == 401
         assert payload["error"]["code"] == "missing_homeui_context"
+
+        status, payload = request(server, "/status", contract_version=None)
+        assert status == 401
+        assert payload["error"]["code"] == "unsupported_homeui_contract"
+
+        status, payload = request(server, "/status", contract_version="2")
+        assert status == 401
+        assert payload["error"]["code"] == "unsupported_homeui_contract"
 
         status, payload = request(server, "/status", extension_id="other", role_fallback="admin")
         assert status == 401
@@ -309,6 +327,7 @@ def test_config_update_rejects_invalid_content_length_without_secret_leak(tmp_pa
             "Host: extension.local",
             "X-Homeui-User-Role: admin",
             f"X-Homeui-Extension-Id: {EXTENSION_ID}",
+            f"X-Homeui-Extension-Contract: {EXTENSION_CONTRACT_VERSION}",
             "Content-Type: application/json",
             "Content-Length: not-a-number",
         ]

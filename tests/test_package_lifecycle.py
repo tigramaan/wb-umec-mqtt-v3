@@ -1,4 +1,6 @@
 from pathlib import Path
+import os
+import subprocess
 
 
 ROOT = Path(__file__).parents[1]
@@ -21,10 +23,10 @@ def test_clean_install_gate_verifies_extension_contract_after_boot():
     assert "systemctl is-enabled wb-umec-mqtt-v3-agent.service" in script
     assert "systemctl is-active wb-umec-mqtt-v3-agent.service" in script
     assert "nginx -t" in script
-    assert "/extensions/umec-mqtt-v3" in script
-    assert "/api/integrations/umec-mqtt-v3/context" in script
-    assert "X-Homeui-Extension-Id" in script
-    assert "X-Homeui-User-Role" in script
+    assert "/extensions/umec-mqtt-v3/entry.js" in script
+    assert "/api/extensions/umec-mqtt-v3/context" in script
+    assert "check-compatibility" in script
+    assert "--unix-socket" not in script
 
 
 def test_package_control_template_version_matches_project_source_of_truth():
@@ -34,3 +36,31 @@ def test_package_control_template_version_matches_project_source_of_truth():
     control = (ROOT / "packaging" / "debian" / "control").read_text(encoding="utf-8")
 
     assert f"Version: {version}" in control
+
+
+def test_compatibility_requires_exact_homeui_contract_version(tmp_path):
+    root = tmp_path / "root"
+    for relative in (
+        "usr/share/wb-mqtt-homeui/extensions.d",
+        "usr/share/wb-mqtt-homeui/extensions",
+    ):
+        (root / relative).mkdir(parents=True)
+    marker = root / "usr/share/wb-mqtt-homeui/extension-api-version"
+    marker.write_text("1\n", encoding="utf-8")
+    release = tmp_path / "wb-release"
+    release.write_text('RELEASE_NAME="wb-2606"\nTARGET="wb8/bullseye"\n', encoding="utf-8")
+    script = ROOT / "packaging/root/usr/lib/wb-umec-mqtt-v3-agent/check-compatibility"
+
+    def run(version):
+        return subprocess.run(
+            ["/bin/sh", str(script)],
+            text=True,
+            capture_output=True,
+            env={**os.environ, "WB_RELEASE_FILE": str(release), "WB_COMPAT_ROOT": str(root), "WB_HOMEUI_VERSION": version},
+        )
+
+    assert run("2.238.4").returncode == 0
+    assert run("2.238.3").returncode == 78
+    assert run("2.238.5").returncode == 78
+    marker.write_text("2\n", encoding="utf-8")
+    assert run("2.238.4").returncode == 78

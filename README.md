@@ -21,9 +21,9 @@ v3.
 
 1. Скопировать `.deb` на контроллер.
 2. Подключить подписанный UMEC APT-репозиторий, содержащий согласованную пару
-   `wb-mqtt-homeui` и `wb-homeui-backend` версии не ниже
-   `2.208.1+wb101.umec1`. Стоковый `wb-2606` HomeUI не содержит contract
-   package-owned extensions и не подходит.
+   `wb-mqtt-homeui` и `wb-homeui-backend` точной версии `2.238.4` с native
+   extension contract v1. Другие версии намеренно отклоняются compatibility
+   gate, даже если их номер выше.
 3. Установить единственный пакет агента:
 
 ```bash

@@ -16,15 +16,19 @@ if [ -z "$homeui_version" ]; then
     echo "UMEC: wb-mqtt-homeui is not installed" >&2; exit 78;
   }
 fi
-dpkg --compare-versions "$homeui_version" ge "2.208.1+wb101.umec1" || {
-  echo "UMEC: wb-mqtt-homeui $homeui_version lacks the UMEC extension API; need 2.208.1+wb101.umec1 or newer" >&2; exit 78;
+[ "$homeui_version" = "2.238.4" ] || {
+  echo "UMEC: wb-mqtt-homeui $homeui_version is incompatible; need exact extension contract package 2.238.4" >&2; exit 78;
 }
 
 for path in \
-  /usr/share/wb-mqtt-homeui/custom-menu \
-  /usr/share/wb-mqtt-homeui/nginx/includes
+  /usr/share/wb-mqtt-homeui/extensions.d \
+  /usr/share/wb-mqtt-homeui/extensions
 do
   [ -d "$root$path" ] || { echo "UMEC: required HomeUI contract path is missing: $path" >&2; exit 78; }
 done
+
+contract_file="$root/usr/share/wb-mqtt-homeui/extension-api-version"
+[ -r "$contract_file" ] || { echo "UMEC: HomeUI extension contract marker is missing" >&2; exit 78; }
+[ "$(cat "$contract_file")" = "1" ] || { echo "UMEC: HomeUI extension contract v1 is required" >&2; exit 78; }
 
 echo "UMEC compatibility: wb-2606, $TARGET, HomeUI $homeui_version"

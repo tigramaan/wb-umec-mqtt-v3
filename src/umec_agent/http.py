@@ -25,6 +25,7 @@ MAX_REQUEST_THREADS = 8
 REQUEST_BACKLOG = 16
 CONNECTION_TIMEOUT_SEC = 2.0
 ROLES = {"user", "operator", "admin"}
+EXTENSION_CONTRACT_VERSION = "1"
 
 
 class UmecHomeUiSocketServer:
@@ -39,6 +40,7 @@ class UmecHomeUiSocketServer:
         controls_provider: Callable[[str], dict[str, Any]] | None = None,
         config_updated: Callable[[AgentConfig], None] | None = None,
         provisioning: ProvisioningCoordinator | None = None,
+        trusted_peer_uid: int = 0,
     ) -> None:
         self.config = config
         self.config_path = config_path
@@ -48,6 +50,7 @@ class UmecHomeUiSocketServer:
         self.controls_provider = controls_provider or (lambda _device_id: {"device": {}, "controls": []})
         self.config_updated = config_updated
         self.provisioning = provisioning
+        self.trusted_peer_uid = trusted_peer_uid
         self._lock = threading.RLock()
         self._httpd: BoundedUnixHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -251,8 +254,19 @@ class UmecHomeUiSocketServer:
                 self._send_error(HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed", "Method not allowed")
 
             def _verified_role(self) -> str | None:
+                try:
+                    peer_uid = self.connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)[4:8]
+                    peer_uid = int.from_bytes(peer_uid, byteorder="little")
+                except (AttributeError, OSError):
+                    peer_uid = -1
+                if peer_uid != outer.trusted_peer_uid:
+                    self._send_error(HTTPStatus.UNAUTHORIZED, "untrusted_homeui_peer", "Trusted HomeUI peer is required")
+                    return None
                 if self.headers.get("X-Homeui-Extension-Id") != EXTENSION_ID:
                     self._send_error(HTTPStatus.UNAUTHORIZED, "missing_homeui_context", "HomeUI context is required")
+                    return None
+                if self.headers.get("X-Homeui-Extension-Contract") != EXTENSION_CONTRACT_VERSION:
+                    self._send_error(HTTPStatus.UNAUTHORIZED, "unsupported_homeui_contract", "HomeUI extension contract v1 is required")
                     return None
                 role = self.headers.get("X-Homeui-User-Role")
                 if role not in ROLES:

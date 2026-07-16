@@ -3,7 +3,6 @@ set -e
 
 unit=wb-umec-mqtt-v3-agent.service
 homeui_unit=wb-homeui-backend.service
-nginx_unit=nginx.service
 systemd_running=${WB_SYSTEMD_RUNNING:-auto}
 if [ "$systemd_running" = "auto" ]; then
   if [ -d /run/systemd/system ]; then systemd_running=1; else systemd_running=0; fi
@@ -17,9 +16,6 @@ if [ "$1" = "configure" ]; then
     if ! getent group wb-umec-mqtt-v3 >/dev/null; then addgroup --system wb-umec-mqtt-v3 >/dev/null; fi
     if ! getent passwd wb-umec-mqtt-v3 >/dev/null; then
       adduser --system --ingroup wb-umec-mqtt-v3 --home /var/lib/wb-umec-mqtt-v3-agent --no-create-home --disabled-login wb-umec-mqtt-v3 >/dev/null
-    fi
-    if getent passwd www-data >/dev/null; then
-      adduser www-data wb-umec-mqtt-v3 >/dev/null 2>&1 || true
     fi
   fi
   if command -v install >/dev/null 2>&1; then
@@ -64,21 +60,11 @@ if [ "$1" = "configure" ]; then
       else
         deb-systemd-invoke "$action" "$unit" >/dev/null || true
       fi
-      # HomeUI reads custom-menu files and nginx serves the integration route.
-      # Restart/reload the stock services so the menu item and proxy alias are
-      # visible immediately after install or upgrade.
+      # HomeUI reloads the package-owned native extension registry and assets.
       if [ "$systemd_running" = "1" ]; then
         systemctl restart "$homeui_unit" >/dev/null
       else
         deb-systemd-invoke restart "$homeui_unit" >/dev/null || true
-      fi
-      if command -v nginx >/dev/null 2>&1; then
-        nginx -t >/dev/null 2>&1
-        if [ "$systemd_running" = "1" ]; then
-          systemctl reload "$nginx_unit" >/dev/null || systemctl restart "$nginx_unit" >/dev/null
-        else
-          deb-systemd-invoke reload "$nginx_unit" >/dev/null || deb-systemd-invoke restart "$nginx_unit" >/dev/null || true
-        fi
       fi
     fi
   fi
