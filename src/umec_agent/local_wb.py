@@ -81,6 +81,43 @@ NUMBER_CONTROL_TYPES = frozenset(
     )
 )
 BOOL_CONTROL_TYPES = frozenset(("alarm", "switch"))
+WB_SCALAR_CONTROL_TYPES = frozenset(
+    (
+        "alarm",
+        "angle",
+        "atmospheric_pressure",
+        "co2",
+        "concentration",
+        "current",
+        "energy",
+        "frequency",
+        "heat_energy",
+        "heat_power",
+        "humidity",
+        "lux",
+        "power",
+        "power_consumption",
+        "pressure",
+        "pushbutton",
+        "rainfall",
+        "range",
+        "rel_humidity",
+        "resistance",
+        "rgb",
+        "rpm",
+        "sound_level",
+        "switch",
+        "temperature",
+        "text",
+        "unixtime",
+        "value",
+        "voltage",
+        "w1-id",
+        "water_consumption",
+        "water_flow",
+        "wind_speed",
+    )
+)
 
 
 class SnapshotError(ValueError):
@@ -343,7 +380,7 @@ class WirenBoardSnapshot:
             return changed
         if match := CONTROL_META_JSON_RE.match(topic):
             device_id, control_id = match.groups()
-            metadata = self._metadata_object(payload, topic)
+            metadata = self._control_metadata(payload, topic)
             return self._update_control_metadata(device_id, control_id, metadata)
         if match := CONTROL_META_RE.match(topic):
             device_id, control_id, meta_key = match.groups()
@@ -509,6 +546,22 @@ class WirenBoardSnapshot:
         if not isinstance(value, dict):
             raise SnapshotError(f"metadata on {topic} must be an object")
         return value
+
+    def _control_metadata(self, payload: bytes | str, topic: str) -> dict[str, Any]:
+        """Parse current JSON metadata and the legacy WB scalar control type."""
+        text = payload.decode("utf-8", errors="replace") if isinstance(payload, bytes) else payload
+        stripped = text.strip()
+        try:
+            value = json.loads(text)
+        except json.JSONDecodeError as exc:
+            if stripped.lower() in WB_SCALAR_CONTROL_TYPES:
+                return {"type": stripped.lower()}
+            raise SnapshotError(f"invalid metadata JSON on {topic}") from exc
+        if isinstance(value, dict):
+            return value
+        if isinstance(value, str) and value.strip().lower() in WB_SCALAR_CONTROL_TYPES:
+            return {"type": value.strip().lower()}
+        raise SnapshotError(f"metadata on {topic} must be an object or WB control type")
 
     def _update_control_metadata(
         self,

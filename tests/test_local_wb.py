@@ -1,5 +1,14 @@
+import pytest
+
 from umec_agent.config import ControlPolicy, ControlPolicyEntry, ModulePolicy
-from umec_agent.local_wb import WirenBoardSnapshot, coerce_payload, stable_code, wb_error_flags, wb_read_error
+from umec_agent.local_wb import (
+    SnapshotError,
+    WirenBoardSnapshot,
+    coerce_payload,
+    stable_code,
+    wb_error_flags,
+    wb_read_error,
+)
 
 
 MISCLASSIFIED_SERVICE_IDS = (
@@ -80,6 +89,71 @@ def test_snapshot_accepts_wb_aggregate_json_metadata():
     assert device.meta["driver"] == "wb-mqtt-serial"
     assert device.controls["Voltage"].control_type == "voltage"
     assert device.controls["Voltage"].has_value is True
+
+
+@pytest.mark.parametrize("scalar_type", [b"temperature", b"switch", b"pushbutton"])
+def test_snapshot_accepts_retained_wb_scalar_control_metadata(scalar_type):
+    snapshot = WirenBoardSnapshot()
+    snapshot.update_topic(
+        "/devices/wb-msw-v4_137/meta",
+        b'{"driver":"modbus","title":{"en":"Motion Sensor"}}',
+        retain=True,
+    )
+    snapshot.update_topic(
+        "/devices/wb-msw-v4_137/controls/Temperature/meta/title",
+        "Room temperature",
+        retain=True,
+    )
+    snapshot.update_topic(
+        "/devices/wb-msw-v4_137/controls/Temperature/meta/readonly",
+        "false",
+        retain=True,
+    )
+    snapshot.update_topic(
+        "/devices/wb-msw-v4_137/controls/Temperature/meta",
+        scalar_type,
+        retain=True,
+    )
+    snapshot.update_topic("/devices/wb-msw-v4_137/controls/Temperature", b"24.2", retain=True)
+
+    device = snapshot.module_devices()[0]
+    control = device.controls["Temperature"]
+    assert device.display_name() == "Motion Sensor"
+    assert device.meta["driver"] == "modbus"
+    assert control.control_type == scalar_type.decode()
+    assert control.meta == {
+        "title": "Room temperature",
+        "readonly": False,
+        "type": scalar_type.decode(),
+    }
+    summary = snapshot.control_summaries(
+        device.id, ControlPolicy(), ModulePolicy()
+    )["controls"][0]
+    assert summary["name"] == "Room temperature"
+    assert summary["type"] == scalar_type.decode()
+
+
+def test_snapshot_rejects_malformed_json_control_metadata_without_data_loss():
+    snapshot = WirenBoardSnapshot()
+    topic = "/devices/wb-msw-v4_137/controls/Temperature/meta"
+    snapshot.update_topic(topic, b'{"type":"temperature","readonly":true}')
+
+    with pytest.raises(SnapshotError, match="invalid metadata JSON"):
+        snapshot.update_topic(topic, b'{"type":"switch"')
+
+    assert snapshot.devices["wb-msw-v4_137"].controls["Temperature"].meta == {
+        "type": "temperature",
+        "readonly": True,
+    }
+
+
+def test_snapshot_keeps_device_aggregate_metadata_object_only():
+    snapshot = WirenBoardSnapshot()
+
+    with pytest.raises(SnapshotError, match="invalid metadata JSON"):
+        snapshot.update_topic("/devices/wb-msw-v4_137/meta", b"WB-MSW v.4")
+
+    assert snapshot.devices == {}
 
 
 def test_snapshot_collects_physical_device_controls():
