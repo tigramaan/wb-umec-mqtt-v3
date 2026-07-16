@@ -27,7 +27,7 @@ do
   [ -d "$root$path" ] || { echo "UMEC: required HomeUI contract path is missing: $path" >&2; exit 78; }
 done
 
-[ -f "$root/usr/lib/wb-homeui/extensions-api-v1" ] || {
+[ -f "${root}/usr/lib/wb-homeui/extensions-api-v1" ] || {
   echo "UMEC: required HomeUI extension API marker is missing" >&2; exit 78;
 }
 
