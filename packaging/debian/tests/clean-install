@@ -10,3 +10,8 @@ systemctl is-enabled wb-umec-mqtt-v3-agent.service
 systemctl is-active wb-umec-mqtt-v3-agent.service
 nginx -t
 curl --fail --silent --unix-socket /run/wb-umec-mqtt-v3-agent/homeui.sock http://localhost/status >/dev/null
+curl --fail --silent http://127.0.0.1/extensions/umec-mqtt-v3 >/dev/null
+curl --fail --silent \
+  -H 'X-Homeui-Extension-Id: umec-mqtt-v3' \
+  -H 'X-Homeui-User-Role: admin' \
+  http://127.0.0.1/api/integrations/umec-mqtt-v3/context >/dev/null
