@@ -463,6 +463,8 @@ def test_debian_package_excludes_removed_control_surface(tmp_path):
     assert 'set $umec_homeui_user_role "admin";' in nginx
     assert "sub_filter" not in nginx
     index = _control_member_text(members["data.tar.gz"], "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/index.html")
+    assert "__UMEC_PACKAGE_VERSION__" not in index
+    assert f'import UmecPage from "./entry.js?v={_project_version()}"' in index
     assert "isAdmin: true" not in index
     assert "X-Homeui-User-Role-Fallback" not in index
     assert "homeui-bridge.js" not in index
