@@ -26,7 +26,7 @@ def test_homeui_208_custom_menu_and_nginx_contract():
 
     html = INDEX.read_text(encoding="utf-8")
     assert 'type="module"' in html
-    assert 'import UmecPage from "./entry.js"' in html
+    assert 'import UmecPage from "./entry.js?v=__UMEC_PACKAGE_VERSION__"' in html
     assert 'const apiBase = "/api/integrations/umec-mqtt-v3"' in html
     assert '/auth/who_am_i' not in html
     assert 'request("GET", "/context")' in html

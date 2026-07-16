@@ -58,6 +58,7 @@ def main() -> None:
 
 def _stage_data(data_root: Path) -> None:
     shutil.copytree(ROOT / "packaging" / "root", data_root, dirs_exist_ok=True, ignore=_copy_ignore)
+    _stamp_extension_assets(data_root)
     package_dst = data_root / "usr" / "lib" / "python3" / "dist-packages" / "umec_agent"
     package_dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(ROOT / "src" / "umec_agent", package_dst, dirs_exist_ok=True, ignore=_copy_ignore)
@@ -68,6 +69,16 @@ def _stage_data(data_root: Path) -> None:
         data_root / "usr" / "lib" / "wb-umec-mqtt-v3-agent" / "check-compatibility",
     ):
         path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def _stamp_extension_assets(data_root: Path) -> None:
+    """Give each Debian release a distinct entry module URL."""
+    index = data_root / "usr" / "share" / "wb-mqtt-homeui" / "extensions" / "umec-mqtt-v3" / "index.html"
+    placeholder = "__UMEC_PACKAGE_VERSION__"
+    text = index.read_text(encoding="utf-8")
+    if text.count(placeholder) != 1:
+        raise RuntimeError("UMEC extension cache version placeholder is missing or ambiguous")
+    index.write_text(text.replace(placeholder, version()), encoding="utf-8")
 
 
 def _validate_staged_python_package(package_dir: Path) -> None:

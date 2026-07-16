@@ -9,7 +9,7 @@
 <body>
   <main id="umec-root"></main>
   <script type="module">
-    import UmecPage from "./entry.js";
+    import UmecPage from "./entry.js?v=__UMEC_PACKAGE_VERSION__";
 
     const apiBase = "/api/integrations/umec-mqtt-v3";
     async function request(method, path, body) {
