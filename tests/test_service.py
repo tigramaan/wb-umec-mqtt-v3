@@ -802,7 +802,7 @@ def test_provisioned_profile_tracks_d2p_pending_until_response():
     assert payload["method"] == "inventory"
     assert isinstance(payload["id"], int)
     assert payload["params"]["ack"] == {"enabled": 1}
-    assert list(svc.state.pending_requests.values()) == ["inventory"]
+    assert [pending.kind for pending in svc.state.pending_requests.values()] == ["inventory"]
     assert svc.runtime_status()["d2pAckMode"] == 1
 
 
@@ -812,10 +812,13 @@ def test_pending_d2p_response_correlation_and_bounded_store():
     svc._publish_d2p({"jsonrpc": "2.0", "id": 2, "method": "state", "params": {}}, kind="state")
     svc._publish_d2p({"jsonrpc": "2.0", "id": 3, "method": "state", "params": {}}, kind="state")
     assert list(svc.state.pending_requests) == [2, 3]
+    assert svc.runtime_status()["lastD2pLocalPublish"] == "local_accepted:state"
+    assert svc.runtime_status()["lastPlatformAcceptance"] is None
     published_count = len(svc.platform_client.published)
 
     svc._on_platform_message(None, None, SimpleNamespace(payload=b'{"jsonrpc":"2.0","id":2,"result":{"accepted":1}}'))
     assert svc.state.last_platform_response == "matched:2"
+    assert svc.runtime_status()["lastPlatformAcceptance"] == "accepted:state"
     assert list(svc.state.pending_requests) == [3]
     assert len(svc.platform_client.published) == published_count
 
@@ -824,6 +827,23 @@ def test_pending_d2p_response_correlation_and_bounded_store():
     assert "unmatched platform response" in svc.state.last_error
     assert len(svc.platform_client.published) == published_count
 
+
+def test_platform_rejection_and_timeout_are_not_platform_acceptance(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(service_module.time, "time", lambda: clock[0])
+    svc = service(platform_response_timeout_sec=5)
+    svc._publish_d2p({"jsonrpc": "2.0", "id": 1, "method": "inventory", "params": {}}, kind="inventory")
+    svc._on_platform_message(None, None, SimpleNamespace(payload=b'{"jsonrpc":"2.0","id":1,"error":{"code":-1}}'))
+    assert svc.runtime_status()["lastPlatformAcceptance"] == "rejected:inventory"
+    assert svc.state.initial_inventory_acked is False
+
+    svc._publish_d2p({"jsonrpc": "2.0", "id": 2, "method": "state", "params": {}}, kind="state")
+    clock[0] = 105.0
+    status = svc.runtime_status()
+    assert status["pendingRequestCount"] == 0
+    assert status["lastPlatformAcceptance"] == "timeout:state"
+    assert "password" not in json.dumps(status).lower()
+    assert "token" not in json.dumps(status).lower()
 
 def test_delayed_platform_connect_sends_initial_inventory_and_state_without_interval_wait():
     svc = service(inventory_interval_sec=300, state_interval_sec=30)

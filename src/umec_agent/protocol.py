@@ -65,6 +65,20 @@ class StateTracker:
                     return True
         return False
 
+    def numeric_coalescing_due(self, config: AgentConfig, snapshot: WirenBoardSnapshot, now: float) -> bool:
+        for device in snapshot.module_devices(config.module_policy):
+            for control in snapshot.selected_controls(device, config.control_policy):
+                if control.schema_type != "number" or not control.has_value:
+                    continue
+                section = "sensor" if control.is_sensor else "parameter"
+                key = (device.id, section, control.code)
+                sent_at = self.sent_at.get(key)
+                if sent_at is None or now - sent_at < config.control_policy.default_numeric_min_interval_sec:
+                    continue
+                if self.sent_values.get(key) != _comparison_value(control):
+                    return True
+        return False
+
 
 def build_inventory(
     config: AgentConfig,
@@ -266,7 +280,7 @@ def _control_schema(control: ControlState, config: AgentConfig) -> dict[str, Any
             "heartbeatSec": config.control_policy.heartbeat_sec(control.device_id, control.control_id),
         }
         if control.schema_type == "number":
-            publish_policy["threshold"] = config.control_policy.threshold(control.device_id, control.control_id)
+            publish_policy["numericMinIntervalSec"] = config.control_policy.default_numeric_min_interval_sec
         metadata["publishPolicy"] = publish_policy
     return {
         "type": control.schema_type,
@@ -343,8 +357,9 @@ def _should_send_value(
     previous = tracker.sent_values.get(key)
     changed = previous != value
     if control.schema_type == "number" and previous is not None:
-        threshold = config.control_policy.threshold(module_id, control.control_id)
-        changed = abs(float(value) - float(previous)) >= threshold if threshold else value != previous
+        changed = value != previous and (
+            now - tracker.sent_at.get(key, 0.0) >= config.control_policy.default_numeric_min_interval_sec
+        )
     heartbeat = now - tracker.sent_at.get(key, 0.0) >= config.control_policy.heartbeat_sec(
         module_id, control.control_id
     )
@@ -411,9 +426,8 @@ def _resolved_model_codes(
                     control.is_parameter,
                     control.is_command,
                     None if control.is_command else config.control_policy.heartbeat_sec(device.id, control.control_id),
-                    config.control_policy.threshold(device.id, control.control_id)
-                    if control.schema_type == "number" and not control.is_command
-                    else None,
+                    config.control_policy.default_numeric_min_interval_sec
+                    if control.schema_type == "number" and not control.is_command else None,
                 )
                 for control in snapshot.selected_controls(device, config.control_policy)
             )

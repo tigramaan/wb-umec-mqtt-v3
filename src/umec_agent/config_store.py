@@ -27,6 +27,7 @@ PUBLIC_TOP_LEVEL = {
     "max_modules",
     "max_controls_per_module",
     "max_pending_requests",
+    "platform_response_timeout_sec",
     "max_payload_bytes",
     "max_p2d_entries",
 }

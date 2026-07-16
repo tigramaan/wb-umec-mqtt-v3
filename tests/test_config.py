@@ -31,6 +31,7 @@ def test_config_validation_defaults_service_devices_and_redacts_secrets(tmp_path
     assert config.service_devices == ("system", "network")
     assert config.max_payload_bytes == 65536
     assert config.max_p2d_entries == 128
+    assert config.platform_response_timeout_sec == 60
     assert config.platform.transport == "tcp"
     assert config.platform.websocket_path == "/mqtt"
     assert config.platform.protocol_version == "3.1.1"
@@ -44,6 +45,7 @@ def test_config_validation_defaults_service_devices_and_redacts_secrets(tmp_path
     assert redacted["control_policy"] == {
         "default_selected": True,
         "default_heartbeat_sec": 60,
+        "default_numeric_min_interval_sec": 5,
         "devices": {},
     }
     assert "secret-token" not in json.dumps(redacted)
@@ -70,6 +72,7 @@ def test_config_rejects_out_of_bounds_and_truthy_string_coercion(tmp_path):
         ({**base, "include_virtual_devices": "false"}, "include_virtual_devices"),
         ({**base, "state_interval_sec": 0}, "state_interval_sec"),
         ({**base, "max_payload_bytes": 1048577}, "max_payload_bytes"),
+        ({**base, "platform_response_timeout_sec": 0}, "platform_response_timeout_sec"),
         ({**base, "web": {"enabled": "yes"}}, "web.enabled"),
         ({**base, "web": {"socket_path": "/tmp/homeui.sock"}}, "web.socket_path"),
         ({"platform": {**base["platform"], "transport": "quic"}}, "platform.transport"),
@@ -153,9 +156,9 @@ def test_control_policy_defaults_preserve_all_existing_controls_and_typed_overri
     migrated = load_config(public, secret)
     assert migrated.control_policy.default_selected is True
     assert migrated.control_policy.default_heartbeat_sec == 60
+    assert migrated.control_policy.default_numeric_min_interval_sec == 5
     assert migrated.control_policy.selected("WB-MSWv4", "Temperature") is True
     assert migrated.control_policy.heartbeat_sec("WB-MSWv4", "Temperature") == 60
-    assert migrated.control_policy.threshold("WB-MSWv4", "Temperature") == 0
 
     public.write_text(
         json.dumps(
@@ -164,6 +167,7 @@ def test_control_policy_defaults_preserve_all_existing_controls_and_typed_overri
                 "control_policy": {
                     "default_selected": True,
                     "default_heartbeat_sec": 90,
+                    "default_numeric_min_interval_sec": 7,
                     "devices": {
                         "WB-MSWv4": {
                             "Temperature": {"selected": True, "heartbeat_sec": 120, "threshold": 0.25},
@@ -178,7 +182,7 @@ def test_control_policy_defaults_preserve_all_existing_controls_and_typed_overri
     configured = load_config(public, secret)
     assert configured.control_policy.selected("WB-MSWv4", "CO2") is False
     assert configured.control_policy.heartbeat_sec("WB-MSWv4", "Temperature") == 120
-    assert configured.control_policy.threshold("WB-MSWv4", "Temperature") == 0.25
+    assert configured.control_policy.default_numeric_min_interval_sec == 7
     assert configured.control_policy.heartbeat_sec("WB-MSWv4", "Humidity") == 90
 
 

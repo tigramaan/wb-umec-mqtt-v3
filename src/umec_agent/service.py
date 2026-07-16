@@ -66,11 +66,21 @@ class RuntimeState:
     initial_snapshot_collecting: bool = False
     last_platform_response: str | None = None
     last_platform_response_ts: float = 0.0
+    last_d2p_local_publish: str | None = None
+    last_d2p_local_publish_ts: float = 0.0
+    last_platform_acceptance: str | None = None
+    last_platform_acceptance_ts: float = 0.0
     last_command_ts: float = 0.0
     last_state_mode: int | None = None
     last_state_module_ids: tuple[str, ...] = ()
-    pending_requests: OrderedDict[int, str] = field(default_factory=OrderedDict)
+    pending_requests: OrderedDict[int, "PendingPlatformRequest"] = field(default_factory=OrderedDict)
     initial_inventory_acked: bool = False
+
+
+@dataclass(frozen=True)
+class PendingPlatformRequest:
+    kind: str
+    local_publish_ts: float
 
 
 class UmecAgentService:
@@ -402,12 +412,17 @@ class UmecAgentService:
     def _handle_platform_response(self, response: PlatformResponse) -> None:
         missing = False
         with self.lock:
-            kind = self.state.pending_requests.pop(response.response_id, None)
-            missing = kind is None
-            status = "matched" if kind else "unmatched"
+            self._expire_pending_requests_locked(time.time())
+            pending = self.state.pending_requests.pop(response.response_id, None)
+            missing = pending is None
+            status = "matched" if pending else "unmatched"
             self.state.last_platform_response = f"{status}:{response.response_id}"
             self.state.last_platform_response_ts = time.time()
-            if kind == "inventory" and response.error is None:
+            if pending is not None:
+                acceptance = self._platform_acceptance(response)
+                self.state.last_platform_acceptance = f"{acceptance}:{pending.kind}"
+                self.state.last_platform_acceptance_ts = self.state.last_platform_response_ts
+            if pending is not None and pending.kind == "inventory" and self._platform_acceptance(response) == "accepted":
                 self.state.initial_inventory_acked = True
                 self.provisioning.mark_connected()
         if missing:
@@ -472,10 +487,12 @@ class UmecAgentService:
                     or now - self.state.last_inventory_ts >= self.config.inventory_interval_sec
                 )
                 heartbeat_due = self.tracker.heartbeat_due(self.config, self.snapshot, now)
+                numeric_coalescing_due = self.tracker.numeric_coalescing_due(self.config, self.snapshot, now)
                 state_due = (
                     full_state_due
                     or self.state.state_dirty
                     or heartbeat_due
+                    or numeric_coalescing_due
                     or now - self.state.last_state_attempt_ts >= self.config.state_interval_sec
                 )
                 if self.config.platform.provisioned and not self.state.initial_inventory_acked:
@@ -489,6 +506,8 @@ class UmecAgentService:
                     scheduling_reasons.append("state_dirty")
                 if heartbeat_due:
                     scheduling_reasons.append("control_heartbeat")
+                if numeric_coalescing_due:
+                    scheduling_reasons.append("numeric_coalescing_due")
                 if now - self.state.last_state_attempt_ts >= self.config.state_interval_sec:
                     scheduling_reasons.append("state_interval")
             if inventory_due and self._publish_inventory():
@@ -643,14 +662,37 @@ class UmecAgentService:
         info = self.platform_client.publish(self.config.d2p_topic, payload=payload, qos=1, retain=False)
         if not self._check_publish_info(info, f"d2p {kind}", transient_no_conn=True):
             return False
+        published_at = time.time()
+        with self.lock:
+            self.state.last_d2p_local_publish = f"local_accepted:{kind}"
+            self.state.last_d2p_local_publish_ts = published_at
         request_id = message.get("id")
         if isinstance(request_id, int):
             with self.lock:
-                self.state.pending_requests[request_id] = kind
+                self._expire_pending_requests_locked(published_at)
+                self.state.pending_requests[request_id] = PendingPlatformRequest(kind, published_at)
                 while len(self.state.pending_requests) > self.config.max_pending_requests:
-                    dropped_id, _kind = self.state.pending_requests.popitem(last=False)
+                    dropped_id, _pending = self.state.pending_requests.popitem(last=False)
                     self._record_error(f"dropped pending platform request id={dropped_id}")
         return True
+
+    def _expire_pending_requests_locked(self, now: float) -> None:
+        timeout = self.config.platform_response_timeout_sec
+        while self.state.pending_requests:
+            request_id, pending = next(iter(self.state.pending_requests.items()))
+            if now - pending.local_publish_ts < timeout:
+                return
+            self.state.pending_requests.popitem(last=False)
+            self.state.last_platform_acceptance = f"timeout:{pending.kind}"
+            self.state.last_platform_acceptance_ts = now
+            self._record_error(f"platform response timed out id={request_id} kind={pending.kind}")
+
+    @staticmethod
+    def _platform_acceptance(response: PlatformResponse) -> str:
+        if response.error is not None:
+            return "rejected"
+        accepted = response.result.get("accepted") if response.result else None
+        return "accepted" if type(accepted) is int and accepted == 1 else "response_received"
 
     def _publish_p2d_ack(self, message: dict[str, Any]) -> bool:
         with self.lock:
@@ -689,6 +731,7 @@ class UmecAgentService:
 
     def runtime_status(self) -> dict[str, Any]:
         with self.lock:
+            self._expire_pending_requests_locked(time.time())
             return {
                 "localMqttConnected": self.state.local_connected,
                 "platformMqttConnected": self.state.platform_connected,
@@ -704,6 +747,10 @@ class UmecAgentService:
                 "lastStateModuleIds": list(self.state.last_state_module_ids),
                 "lastPlatformResponse": self.state.last_platform_response,
                 "lastPlatformResponseTs": self.state.last_platform_response_ts or None,
+                "lastD2pLocalPublish": self.state.last_d2p_local_publish,
+                "lastD2pLocalPublishTs": self.state.last_d2p_local_publish_ts or None,
+                "lastPlatformAcceptance": self.state.last_platform_acceptance,
+                "lastPlatformAcceptanceTs": self.state.last_platform_acceptance_ts or None,
                 "lastCommandTs": self.state.last_command_ts or None,
                 "pendingRequestCount": len(self.state.pending_requests),
                 "moduleCount": len(self.snapshot.module_devices(self.config.module_policy)),

@@ -15,6 +15,8 @@ DEFAULT_CONFIG_PATH = Path("/etc/umec/wb-umec-mqtt-v3-agent.json")
 DEFAULT_SECRET_PATH = Path("/etc/umec/wb-umec-mqtt-v3-agent.secret.json")
 MAX_SECRET_LENGTH = 4096
 DEFAULT_CONTROL_HEARTBEAT_SEC = 60
+DEFAULT_NUMERIC_MIN_INTERVAL_SEC = 5
+DEFAULT_PLATFORM_RESPONSE_TIMEOUT_SEC = 60
 MAX_CONTROL_POLICY_DEVICES = 4096
 MAX_CONTROL_POLICY_ENTRIES = 16384
 MAX_WEBSOCKET_PATH_LENGTH = 255
@@ -71,13 +73,13 @@ class ModulePolicy:
 class ControlPolicyEntry:
     selected: bool | None = None
     heartbeat_sec: int | None = None
-    threshold: float | None = None
 
 
 @dataclass(frozen=True)
 class ControlPolicy:
     default_selected: bool = True
     default_heartbeat_sec: int = DEFAULT_CONTROL_HEARTBEAT_SEC
+    default_numeric_min_interval_sec: int = DEFAULT_NUMERIC_MIN_INTERVAL_SEC
     devices: dict[str, dict[str, ControlPolicyEntry]] = field(default_factory=dict)
 
     def entry(self, device_id: str, control_id: str) -> ControlPolicyEntry:
@@ -90,11 +92,6 @@ class ControlPolicy:
     def heartbeat_sec(self, device_id: str, control_id: str) -> int:
         heartbeat = self.entry(device_id, control_id).heartbeat_sec
         return self.default_heartbeat_sec if heartbeat is None else heartbeat
-
-    def threshold(self, device_id: str, control_id: str) -> float:
-        threshold = self.entry(device_id, control_id).threshold
-        return 0.0 if threshold is None else threshold
-
 
 @dataclass(frozen=True)
 class AgentConfig:
@@ -111,6 +108,7 @@ class AgentConfig:
     max_modules: int = 256
     max_controls_per_module: int = 512
     max_pending_requests: int = 128
+    platform_response_timeout_sec: int = DEFAULT_PLATFORM_RESPONSE_TIMEOUT_SEC
     max_payload_bytes: int = 65536
     max_p2d_entries: int = 128
 
@@ -191,6 +189,7 @@ def redacted_config(config: AgentConfig) -> dict[str, Any]:
             "max_modules": config.max_modules,
             "max_controls_per_module": config.max_controls_per_module,
             "max_pending_requests": config.max_pending_requests,
+            "platform_response_timeout_sec": config.platform_response_timeout_sec,
             "max_payload_bytes": config.max_payload_bytes,
             "max_p2d_entries": config.max_p2d_entries,
         },
@@ -309,6 +308,11 @@ def load_config_from_raw(public: dict[str, Any], secret: dict[str, Any] | None =
         max_modules=_positive_int(raw.get("max_modules", 256), "max_modules", 4096),
         max_controls_per_module=_positive_int(raw.get("max_controls_per_module", 512), "max_controls_per_module", 4096),
         max_pending_requests=_positive_int(raw.get("max_pending_requests", 128), "max_pending_requests", 4096),
+        platform_response_timeout_sec=_positive_int(
+            raw.get("platform_response_timeout_sec", DEFAULT_PLATFORM_RESPONSE_TIMEOUT_SEC),
+            "platform_response_timeout_sec",
+            3600,
+        ),
         max_payload_bytes=_positive_int(raw.get("max_payload_bytes", 65536), "max_payload_bytes", 1048576),
         max_p2d_entries=_positive_int(raw.get("max_p2d_entries", 128), "max_p2d_entries", 4096),
     )
@@ -355,6 +359,7 @@ def public_config_payload(config: AgentConfig) -> dict[str, Any]:
         "max_modules": config.max_modules,
         "max_controls_per_module": config.max_controls_per_module,
         "max_pending_requests": config.max_pending_requests,
+        "platform_response_timeout_sec": config.platform_response_timeout_sec,
         "max_payload_bytes": config.max_payload_bytes,
         "max_p2d_entries": config.max_p2d_entries,
     }
@@ -511,7 +516,9 @@ def _control_policy(raw: dict[str, Any]) -> ControlPolicy:
         return ControlPolicy()
     if not isinstance(policy_raw, dict):
         raise ValueError("control_policy must be an object")
-    unknown = sorted(set(policy_raw) - {"default_selected", "default_heartbeat_sec", "devices"})
+    unknown = sorted(
+        set(policy_raw) - {"default_selected", "default_heartbeat_sec", "default_numeric_min_interval_sec", "devices"}
+    )
     if unknown:
         raise ValueError(f"control_policy contains unknown field: {unknown[0]}")
     devices_raw = policy_raw.get("devices", {})
@@ -539,16 +546,16 @@ def _control_policy(raw: dict[str, Any]) -> ControlPolicy:
             heartbeat = entry_raw.get("heartbeat_sec")
             if heartbeat is not None:
                 heartbeat = _positive_int(heartbeat, f"control_policy {device_id}/{control_id} heartbeat_sec", 86400)
-            threshold = entry_raw.get("threshold")
-            if threshold is not None:
-                threshold = _non_negative_finite_number(
-                    threshold,
+            # threshold was exposed by an older UI but has no platform contract.
+            # Validate it only so existing public configuration migrates safely.
+            if "threshold" in entry_raw:
+                _non_negative_finite_number(
+                    entry_raw["threshold"],
                     f"control_policy {device_id}/{control_id} threshold",
                 )
             controls[control_id] = ControlPolicyEntry(
                 selected=selected,
                 heartbeat_sec=heartbeat,
-                threshold=threshold,
             )
             entry_count += 1
             if entry_count > MAX_CONTROL_POLICY_ENTRIES:
@@ -561,6 +568,11 @@ def _control_policy(raw: dict[str, Any]) -> ControlPolicy:
             policy_raw.get("default_heartbeat_sec", DEFAULT_CONTROL_HEARTBEAT_SEC),
             "control_policy.default_heartbeat_sec",
             86400,
+        ),
+        default_numeric_min_interval_sec=_positive_int(
+            policy_raw.get("default_numeric_min_interval_sec", DEFAULT_NUMERIC_MIN_INTERVAL_SEC),
+            "control_policy.default_numeric_min_interval_sec",
+            3600,
         ),
         devices=dict(sorted(devices.items())),
     )
@@ -576,8 +588,6 @@ def _control_policy_payload(policy: ControlPolicy) -> dict[str, Any]:
                 entry_payload["selected"] = entry.selected
             if entry.heartbeat_sec is not None:
                 entry_payload["heartbeat_sec"] = entry.heartbeat_sec
-            if entry.threshold is not None:
-                entry_payload["threshold"] = entry.threshold
             if entry_payload:
                 device_payload[control_id] = entry_payload
         if device_payload:
@@ -585,6 +595,7 @@ def _control_policy_payload(policy: ControlPolicy) -> dict[str, Any]:
     return {
         "default_selected": policy.default_selected,
         "default_heartbeat_sec": policy.default_heartbeat_sec,
+        "default_numeric_min_interval_sec": policy.default_numeric_min_interval_sec,
         "devices": devices,
     }
 
