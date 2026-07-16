@@ -1,6 +1,6 @@
 # TASK-066 HomeUI Extension Conformance Notes
 
-Release validation originally targeted package version `0.2.12`; WB-2606 compatibility validation targets `0.4.12`. These notes include
+Release validation originally targeted package version `0.2.12`; WB-2606 compatibility validation targets `0.4.15`. These notes include
 sanitized completed live evidence; this documentation update itself does not
 deploy, restart, or mutate controller, MQTT, or OpenRemote state.
 
@@ -113,7 +113,7 @@ deploy, restart, or mutate controller, MQTT, or OpenRemote state.
   matching the stock HomeUI shipped by the current `wb-2606` stable firmware for
   this WB8 controller. `wb-homeui-backend` remains selected transitively.
 - The built artifact for this compatibility package is
-  `wb-umec-mqtt-v3-agent_0.4.12_all.deb`; do not publish this package as a
+  `wb-umec-mqtt-v3-agent_0.4.15_all.deb`; do not publish this package as a
   legacy `0.1.x` artifact.
 - No fallback public port or standalone admin UI is installed.
 - The systemd unit creates `/run/wb-umec-mqtt-v3-agent` for the socket.
@@ -126,10 +126,10 @@ deploy, restart, or mutate controller, MQTT, or OpenRemote state.
 
 ## Completed Live Conformance Evidence
 
-- `wb-umec-mqtt-v3-agent_0.4.12_all.deb` was installed through Debug USB SSH on
+- `wb-umec-mqtt-v3-agent_0.4.15_all.deb` was installed through Debug USB SSH on
   the physical WirenBoard after updating the controller to WB-2606. The
   installed artifact SHA-256 is
-  `1c971ab421584937bc719ec4a1d02d5e4de854970227b8cc22330c256dc5737d`.
+  `9d4f0dda6022a9b8c5d3317107fa0e6421ecda6c8ead08683a6895d825a0a978`.
 - After the upgrade, the agent service is active and its HomeUI Unix socket
   exists. The installed entry bundle contains the RU/EN language control and
   has no `local_mqtt`, `localHost`, or `localPort` fields.
@@ -150,7 +150,7 @@ When the UMEC/WB APT source provides the declared dependencies, installation is
 one application artifact and one command:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.4.12_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.4.15_all.deb
 ```
 
 APT selects `wb-mqtt-homeui` and its exact matching `wb-homeui-backend`. The

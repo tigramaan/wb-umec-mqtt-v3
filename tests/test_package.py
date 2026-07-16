@@ -243,6 +243,7 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json" not in data_members
     assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3-help.json" not in data_members
     assert "usr/share/wb-mqtt-homeui/custom-menu/umec-mqtt-v3-navigation.json" in data_members
+    assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/hash-redirect.js" in data_members
     assert "usr/share/wb-mqtt-homeui/nginx/includes/wb-umec-mqtt-v3-nginx.conf" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/index.html" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js" in data_members
@@ -447,6 +448,7 @@ def test_debian_package_excludes_removed_control_surface(tmp_path):
     nginx = _control_member_text(members["data.tar.gz"], "usr/share/wb-mqtt-homeui/nginx/includes/wb-umec-mqtt-v3-nginx.conf")
     assert '"url": "integrations/umec-mqtt-v3/"' in menu
     assert "location ^~ /api/integrations/umec-mqtt-v3/" in nginx
+    assert "/integrations/umec-mqtt-v3/hash-redirect.js" in nginx
     assert 'proxy_set_header X-Homeui-Extension-Id "umec-mqtt-v3";' in nginx
     assert 'proxy_set_header X-Homeui-User-Role-Fallback "admin";' in nginx
     assert "proxy_pass http://unix:/run/wb-umec-mqtt-v3-agent/homeui.sock:/;" in nginx

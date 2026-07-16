@@ -7,6 +7,7 @@ ENTRY = Path("packaging/root/usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/en
 INDEX = ENTRY.with_name("index.html")
 CUSTOM_MENU = Path("packaging/root/usr/share/wb-mqtt-homeui/custom-menu/umec-mqtt-v3-navigation.json")
 NGINX = Path("packaging/root/usr/share/wb-mqtt-homeui/nginx/includes/wb-umec-mqtt-v3-nginx.conf")
+HASH_REDIRECT = ENTRY.with_name("hash-redirect.js")
 
 
 def test_homeui_208_custom_menu_and_nginx_contract():
@@ -40,6 +41,7 @@ def test_homeui_208_custom_menu_and_nginx_contract():
     assert 'proxy_set_header X-Homeui-Extension-Id "umec-mqtt-v3";' in conf
     assert "proxy_set_header X-Homeui-User-Role $umec_homeui_user_role;" in conf
     assert "proxy_pass http://unix:/run/wb-umec-mqtt-v3-agent/homeui.sock:/;" in conf
+    assert "/integrations/umec-mqtt-v3/hash-redirect.js" in conf
 
 
 def test_homeui_has_one_standalone_page_and_no_extension_manifest():
@@ -47,6 +49,22 @@ def test_homeui_has_one_standalone_page_and_no_extension_manifest():
     assert not (manifest_dir / "umec-mqtt-v3.json").exists()
     assert not ENTRY.with_name("help.js").exists()
     assert INDEX.exists()
+    assert HASH_REDIRECT.exists()
+
+
+def test_homeui_hash_redirect_bridges_custom_menu_to_standalone_page():
+    js = HASH_REDIRECT.read_text(encoding="utf-8")
+    assert '"#!/integrations/umec-mqtt-v3"' in js
+    assert '"#!/integrations/umec-mqtt-v3/"' in js
+    assert '"#/integrations/umec-mqtt-v3"' in js
+    assert '"#/integrations/umec-mqtt-v3/"' in js
+    assert 'window.location.replace(targetPath)' in js
+    assert 'document.addEventListener("click"' in js
+    assert 'event.stopImmediatePropagation()' in js
+    assert 'window.location.assign(targetPath)' in js
+    assert 'window.addEventListener("hashchange", redirect)' in js
+    assert 'eval(' not in js
+    assert 'token' not in js.lower()
 
 
 def test_extension_bundle_i18n_payload_and_no_legacy_terms():
