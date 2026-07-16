@@ -388,14 +388,11 @@ def test_postrm_purge_removes_atomic_configuration_state():
     assert "rm -rf /etc/umec/.wb-umec-mqtt-v3-agent.json.generations" in postrm
 
 
-def test_prerm_remove_disables_and_stops_service_without_deleting_identity(tmp_path):
+def test_prerm_remove_stops_service_and_preserves_enable_policy(tmp_path):
     result, commands = _run_lifecycle_script(tmp_path, "prerm", "remove")
 
     assert result.returncode == 0, result.stderr
-    assert commands == [
-        "deb-systemd-helper <disable> <wb-umec-mqtt-v3-agent.service>",
-        "deb-systemd-invoke <stop> <wb-umec-mqtt-v3-agent.service>",
-    ]
+    assert commands == ["deb-systemd-invoke <stop> <wb-umec-mqtt-v3-agent.service>"]
 
 
 def test_prerm_upgrade_stops_but_does_not_disable_service(tmp_path):
@@ -428,6 +425,7 @@ def test_postrm_purge_refreshes_stock_services_then_removes_identity(tmp_path):
         "systemctl <reload> <nginx.service>",
     ]
     assert commands[4:] == [
+        "deb-systemd-helper <disable> <wb-umec-mqtt-v3-agent.service>",
         "rm <-rf> </var/lib/wb-umec-mqtt-v3-agent>",
         "rm <-f> </etc/umec/wb-umec-mqtt-v3-agent.json>",
         "rm <-f> </etc/umec/wb-umec-mqtt-v3-agent.secret.json>",

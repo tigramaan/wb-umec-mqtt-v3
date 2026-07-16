@@ -13,11 +13,9 @@ stop_agent() {
 
 case "${1:-}" in
   remove)
-    # Removing a package must not leave an enabled unit pointing at files that
-    # dpkg is about to remove. Upgrade deliberately preserves that policy.
-    if command -v deb-systemd-helper >/dev/null 2>&1; then
-      deb-systemd-helper disable "$unit" >/dev/null || true
-    fi
+    # Keep the enable policy across `remove`: dpkg removes the unit itself and
+    # postrm reloads systemd, so it cannot run without its package. Retaining
+    # policy makes a later reinstall start normally. `purge` clears it.
     stop_agent
     ;;
   upgrade|deconfigure)

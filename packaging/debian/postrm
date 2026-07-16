@@ -1,6 +1,7 @@
 #!/bin/sh
 set -e
 
+unit=wb-umec-mqtt-v3-agent.service
 systemd_running=${WB_SYSTEMD_RUNNING:-auto}
 if [ "$systemd_running" = "auto" ]; then
   if [ -d /run/systemd/system ]; then systemd_running=1; else systemd_running=0; fi
@@ -29,6 +30,9 @@ case "${1:-}" in
 esac
 
 if [ "$1" = "purge" ]; then
+  if command -v deb-systemd-helper >/dev/null 2>&1; then
+    deb-systemd-helper disable "$unit" >/dev/null || true
+  fi
   rm -rf /var/lib/wb-umec-mqtt-v3-agent
   rm -f /etc/umec/wb-umec-mqtt-v3-agent.json
   rm -f /etc/umec/wb-umec-mqtt-v3-agent.secret.json
