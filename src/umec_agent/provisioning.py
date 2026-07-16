@@ -86,10 +86,12 @@ class ProvisioningCoordinator:
             if not self._is_current(operation_id): return
             auth = self.client.authorize(oidc)
             if not self._is_current(operation_id): return
+            browser = self.client.create_browser_session(discovery, auth.user_code)
+            if not self._is_current(operation_id): return
             expires_at = self.clock() + auth.expires_in
-            self.store.save_pending(PendingGrant(origin, auth.device_code, expires_at, auth.interval))
+            self.store.save_pending(PendingGrant(origin, auth.device_code, expires_at, auth.interval, browser.session_id))
             if not self._set(operation_id, "awaiting_user", user_code=auth.user_code, verification_uri_complete=auth.verification_uri_complete,
-                             activation_url=origin + "/activate", expires_at=expires_at, error_code=None): return
+                             activation_url=origin + "/activate#activation_handle=" + browser.handle, expires_at=expires_at, error_code=None): return
             interval = auth.interval
             while self.clock() < expires_at:
                 self.sleeper(interval)
@@ -108,7 +110,7 @@ class ProvisioningCoordinator:
             idempotency_key = secrets.token_hex(16)
             for attempt in range(3):
                 try:
-                    identity = self.client.exchange(discovery, access_token, csr, idempotency_key)
+                    identity = self.client.exchange(discovery, access_token, csr, idempotency_key, browser.session_id)
                     break
                 except ProvisioningHttpError as exc:
                     if not exc.ambiguous or attempt == 2: raise

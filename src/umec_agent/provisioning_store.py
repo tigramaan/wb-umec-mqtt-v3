@@ -17,6 +17,7 @@ class PendingGrant:
     device_code: str
     expires_at: float
     interval: int
+    browser_session_id: str | None = None
 
 
 class ProvisioningStore:

@@ -1,7 +1,7 @@
 import threading
 
 from umec_agent.provisioning import ProvisioningCoordinator
-from umec_agent.provisioning_client import DeviceAuthorization, ProvisioningHttpError
+from umec_agent.provisioning_client import BrowserSession, DeviceAuthorization, ProvisioningHttpError
 from umec_agent.provisioning_contracts import Discovery, ExchangeIdentity, OidcMetadata
 from umec_agent.provisioning_store import ProvisioningStore
 
@@ -39,8 +39,12 @@ class Client:
             raise ProvisioningHttpError("slow_down")
         return "memory-token"
 
-    def exchange(self, _discovery, token, csr, key):
-        self.exchanges.append((token, csr, key))
+    def create_browser_session(self, _discovery, user_code):
+        assert user_code == "ABCD"
+        return BrowserSession("12345678-1234-4123-8123-123456789abc", "a" * 43)
+
+    def exchange(self, _discovery, token, csr, key, browser_session_id=None):
+        self.exchanges.append((token, csr, key, browser_session_id))
         if len(self.exchanges) == 1:
             raise ProvisioningHttpError("network", ambiguous=True)
         return ExchangeIdentity(
@@ -76,6 +80,7 @@ def test_slow_down_and_ambiguous_exchange_reuse_csr_and_idempotency(tmp_path):
     assert sleeps == [1, 6, 1]
     assert len(client.exchanges) == 2
     assert client.exchanges[0][1:] == client.exchanges[1][1:]
+    assert client.exchanges[0][3] == "12345678-1234-4123-8123-123456789abc"
     assert coordinator.public_status()["state"] == "mqtt_connecting"
     assert not (tmp_path / "pending.json").exists()
     assert "memory-token" not in "".join(

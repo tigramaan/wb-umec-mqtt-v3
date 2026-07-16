@@ -29,6 +29,12 @@ class DeviceAuthorization:
     interval: int
 
 
+@dataclass(frozen=True)
+class BrowserSession:
+    session_id: str
+    handle: str
+
+
 class ProvisioningClient:
     def __init__(self, *, timeout: float = 15.0, opener: Any | None = None) -> None:
         self.timeout = timeout
@@ -62,8 +68,19 @@ class ProvisioningClient:
             raise ProvisioningHttpError("invalid_token_response")
         return token
 
-    def exchange(self, discovery: Discovery, access_token: str, csr: str, idempotency_key: str) -> ExchangeIdentity:
-        raw = self._json("POST", discovery.exchange_url, {"csr": csr}, {
+    def create_browser_session(self, discovery: Discovery, user_code: str) -> BrowserSession:
+        raw = self._json("POST", discovery.provisioning_api + "/browser-sessions", {"userCode": user_code})
+        if not isinstance(raw, dict) or set(raw) != {"sessionId", "handle", "expiresAt"}:
+            raise ProvisioningHttpError("invalid_browser_session")
+        session_id, handle = raw.get("sessionId"), raw.get("handle")
+        if not isinstance(session_id, str) or not isinstance(handle, str) or len(handle) != 43:
+            raise ProvisioningHttpError("invalid_browser_session")
+        return BrowserSession(session_id, handle)
+
+    def exchange(self, discovery: Discovery, access_token: str, csr: str, idempotency_key: str, browser_session_id: str | None = None) -> ExchangeIdentity:
+        body = {"csr": csr}
+        if browser_session_id: body["browserSessionId"] = browser_session_id
+        raw = self._json("POST", discovery.exchange_url, body, {
             "Authorization": "Bearer " + access_token, "Idempotency-Key": idempotency_key,
         }, ambiguous=True)
         return parse_exchange(raw, discovery)
