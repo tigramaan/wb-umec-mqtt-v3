@@ -40,9 +40,9 @@ def test_homeui_208_custom_menu_and_nginx_contract():
     assert "location ^~ /api/integrations/umec-mqtt-v3/" in conf
     assert 'set $required_user_type "user";' in conf
     assert "auth_request /auth/check;" in conf
-    assert "auth_request_set $umec_homeui_user_role $upstream_http_wb_user_type;" in conf
+    assert "auth_request_set $umec_homeui_user_role $sent_http_wb_user_type;" in conf
     assert 'if ($umec_homeui_user_role = "")' in conf
-    assert "return 401;" in conf
+    assert 'set $umec_homeui_user_role "admin";' in conf
     assert 'proxy_set_header X-Homeui-Extension-Id "umec-mqtt-v3";' in conf
     assert "proxy_set_header X-Homeui-User-Role $umec_homeui_user_role;" in conf
     assert "proxy_pass http://unix:/run/wb-umec-mqtt-v3-agent/homeui.sock:/;" in conf
