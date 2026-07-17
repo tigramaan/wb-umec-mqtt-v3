@@ -53,6 +53,10 @@ class ExchangeIdentity:
     serial: str
     expires_in_seconds: int
     expires_at: str
+    credential_generation: int = 1
+    profile_id: str = "mqtts-mtls"
+    auth: str = "mtls"
+    principal: str | None = None
 
 
 def normalize_origin(value: Any) -> str:
@@ -122,18 +126,29 @@ def parse_oidc(discovery: Discovery, raw: Any) -> OidcMetadata:
 
 
 def parse_exchange(raw: Any, discovery: Discovery) -> ExchangeIdentity:
-    if not isinstance(raw, dict) or set(raw) != {"schema", "status", "deviceId", "mqtt", "certificate"}:
+    allowed = {"schema", "status", "deviceId", "credentialGeneration", "mqtt", "certificate"}
+    required = {"schema", "status", "deviceId", "mqtt", "certificate"}
+    if not isinstance(raw, dict) or not required <= set(raw) or not set(raw) <= allowed:
         raise ContractError("invalid_exchange", "Exchange response shape is invalid")
     if raw["schema"] != EXCHANGE_SCHEMA or raw["status"] != "pending_inventory":
         raise ContractError("invalid_exchange", "Exchange response state is invalid")
     mqtt, cert = raw["mqtt"], raw["certificate"]
     if not isinstance(mqtt, dict) or not isinstance(cert, dict):
         raise ContractError("invalid_exchange", "Exchange response sections are invalid")
-    required_mqtt = {"host", "port", "transport", "clientId", "tenantId", "d2pTopic", "p2dTopic"}
+    required_mqtt = {"profileId", "host", "port", "transport", "auth", "clientId", "tenantId", "deviceId", "principal", "d2pTopic", "p2dTopic"}
+    allowed_mqtt = required_mqtt | {"path"}
     required_cert = {"certificatePem", "caCertificatePem", "serial", "expiresInSeconds", "expiresAt"}
-    if not required_mqtt <= set(mqtt) or not required_cert <= set(cert) or mqtt.get("transport") != "mqtts":
+    if not required_mqtt <= set(mqtt) or not set(mqtt) <= allowed_mqtt or not required_cert <= set(cert):
+        raise ContractError("invalid_exchange", "Exchange response fields are invalid")
+    if mqtt.get("profileId") != "mqtts-mtls" or mqtt.get("transport") != "mqtts" or mqtt.get("auth") != "mtls" or "path" in mqtt:
         raise ContractError("invalid_exchange", "Exchange response fields are invalid")
     device_id = _bounded(raw["deviceId"], "deviceId")
+    generation = raw.get("credentialGeneration", 1)
+    if isinstance(generation, bool) or not isinstance(generation, int) or generation < 1:
+        raise ContractError("invalid_exchange", "Credential generation is invalid")
+    if mqtt.get("deviceId") != device_id:
+        raise ContractError("invalid_exchange", "Assigned device identities disagree")
+    principal = _bounded(mqtt["principal"], "principal")
     host = _bounded(mqtt["host"], "mqtt.host")
     if host.rstrip(".").lower() != discovery.mqtt_host.rstrip(".").lower():
         raise ContractError("cross_origin_exchange", "Returned MQTT host differs from discovery")
@@ -153,11 +168,10 @@ def parse_exchange(raw: Any, discovery: Discovery) -> ExchangeIdentity:
         raise ContractError("invalid_exchange", "Certificate lifetime is invalid")
     certificate = _pem(cert["certificatePem"], "CERTIFICATE")
     ca = _pem(cert["caCertificatePem"], "CERTIFICATE")
-    if mqtt.get("deviceId") not in (None, device_id):
-        raise ContractError("invalid_exchange", "Assigned device identities disagree")
     return ExchangeIdentity(device_id, host, port, _bounded(mqtt["clientId"], "clientId"),
                             _bounded(mqtt["tenantId"], "tenantId"), d2p, p2d, certificate, ca,
-                            _bounded(cert["serial"], "serial"), seconds, expires)
+                            _bounded(cert["serial"], "serial"), seconds, expires,
+                            generation, "mqtts-mtls", "mtls", principal)
 
 
 def _bounded(value: Any, field: str, limit: int = 255) -> str:

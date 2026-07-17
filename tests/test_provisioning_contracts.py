@@ -7,7 +7,7 @@ def discovery(origin="https://iot.example"):
     return {"schema":"umec.iot.discovery.v1","issuer":origin+"/auth/realms/main",
             "oauthClientId":"umec-mqtt-v3-device","scope":"umec-device-provisioning",
             "activationUrl":origin+"/activate","provisioningApi":origin+"/api/v1/device-provisioning",
-            "mqtt":{"transport":"mqtts","host":"iot.example","port":8883}}
+            "mqtt":{"transport":"mqtts","host":"iot.example","port":8885}}
 
 
 @pytest.mark.parametrize("value", ["http://iot.example", "https://u:p@iot.example", "https://iot.example/x",
@@ -36,12 +36,29 @@ def test_discovery_rejects_cross_origin_and_wrong_exact_api():
 def test_exchange_requires_exact_topics_and_assigned_identity():
     d = parse_discovery("https://iot.example", discovery())
     raw = {"schema":"umec.device-provisioning.exchange.v1","status":"pending_inventory","deviceId":"dev-1",
-           "mqtt":{"host":"iot.example","port":8883,"transport":"mqtts","clientId":"principal",
-                   "tenantId":"tenant-a","deviceId":"dev-1","d2pTopic":"tenant-a/dev-1/d2p","p2dTopic":"tenant-a/dev-1/p2d"},
+           "credentialGeneration":2,
+           "mqtt":{"profileId":"mqtts-mtls","host":"iot.example","port":8885,"transport":"mqtts","auth":"mtls",
+                   "clientId":"dev-1","tenantId":"tenant-a","deviceId":"dev-1","principal":"tenant-a__dev-1",
+                   "d2pTopic":"tenant-a/dev-1/d2p","p2dTopic":"tenant-a/dev-1/p2d"},
            "certificate":{"certificatePem":"-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----\n",
                           "caCertificatePem":"-----BEGIN CERTIFICATE-----\nQg==\n-----END CERTIFICATE-----\n",
                           "serial":"01","expiresInSeconds":3600,"expiresAt":"2030-01-01T00:00:00Z"}}
     identity = parse_exchange(raw, d)
     assert identity.device_id == "dev-1"
+    assert identity.credential_generation == 2
+    assert identity.principal == "tenant-a__dev-1"
     raw["mqtt"]["d2pTopic"] = "tenant-a/+/d2p"
     with pytest.raises(ContractError): parse_exchange(raw, d)
+
+
+def test_exchange_rejects_password_profile_for_current_agent():
+    d = parse_discovery("https://iot.example", discovery())
+    raw = {"schema":"umec.device-provisioning.exchange.v1","status":"pending_inventory","deviceId":"dev-1",
+           "mqtt":{"profileId":"mqtts-password","host":"iot.example","port":8883,"transport":"mqtts","auth":"username-password",
+                   "clientId":"dev-1","tenantId":"tenant-a","deviceId":"dev-1","principal":"tenant-a__dev-1",
+                   "d2pTopic":"tenant-a/dev-1/d2p","p2dTopic":"tenant-a/dev-1/p2d"},
+           "certificate":{"certificatePem":"-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----\n",
+                          "caCertificatePem":"-----BEGIN CERTIFICATE-----\nQg==\n-----END CERTIFICATE-----\n",
+                          "serial":"01","expiresInSeconds":3600,"expiresAt":"2030-01-01T00:00:00Z"}}
+    with pytest.raises(ContractError):
+        parse_exchange(raw, d)
