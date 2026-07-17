@@ -170,6 +170,10 @@ test -S /run/wb-umec-mqtt-v3-agent/homeui.sock
 journalctl -u wb-umec-mqtt-v3-agent --since "10 min ago" --no-pager
 ```
 
+Для физических лабораторных контроллеров, подключенных по USB, используйте
+`docs/CONTROLLER-USB-ACCESS.md`. Если USB HTTP/MQTT доступны, отсутствие SSH не
+является блокером диагностики.
+
 На стороне UMEC/OpenRemote:
 
 - появился root asset контроллера;
