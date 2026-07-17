@@ -39,7 +39,7 @@ def test_release_builds_two_verified_archives_and_excludes_worktree_junk(tmp_pat
 def test_release_export_validation_fails_closed(tmp_path, kind):
     repo, revision = _release_repo(tmp_path)
     original = (repo / "pyproject.toml").read_text()
-    (repo / "pyproject.toml").write_text(original.replace("0.5.21", "9.9.9"))
+    (repo / "pyproject.toml").write_text(original.replace("0.5.22", "9.9.9"))
     subprocess.run(["git", "add", "pyproject.toml"], cwd=repo, check=True)
     subprocess.run(["git", "commit", "-qm", "other revision"], cwd=repo, check=True)
     other = subprocess.check_output(["git", "show", "HEAD:pyproject.toml"], cwd=repo)

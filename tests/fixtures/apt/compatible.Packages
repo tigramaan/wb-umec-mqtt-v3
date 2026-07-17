@@ -27,16 +27,16 @@ Size: 1
 Description: APT solver fixture
 
 Package: wb-homeui-backend
-Version: 2.238.5
+Version: 2.238.6
 Architecture: all
-Filename: wb-homeui-backend_2.238.5_all.deb
+Filename: wb-homeui-backend_2.238.6_all.deb
 Size: 1
 Description: APT solver fixture
 
 Package: wb-mqtt-homeui
-Version: 2.238.5
+Version: 2.238.6
 Architecture: all
-Depends: wb-homeui-backend (= 2.238.5)
-Filename: wb-mqtt-homeui_2.238.5_all.deb
+Depends: wb-homeui-backend (= 2.238.6)
+Filename: wb-mqtt-homeui_2.238.6_all.deb
 Size: 1
 Description: APT solver fixture

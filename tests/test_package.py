@@ -315,7 +315,7 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "python3-cryptography" in control_text
     dependencies = re.search(r"^Depends: (.+)$", control_text, re.MULTILINE).group(1).split(", ")
     assert [dependency for dependency in dependencies if dependency.startswith("wb-")] == [
-        "wb-mqtt-homeui (= 2.238.5)"
+        "wb-mqtt-homeui (= 2.238.6)"
     ]
     assert "python3-paho-mqtt (>= 1.6)" not in control_text
     assert "python3-paho-mqtt (>= 2.0)" not in control_text
@@ -460,7 +460,7 @@ def test_debian_package_apt_dependency_resolution(tmp_path):
 
     old = _simulate_apt_install(deb, fixtures / "old-homeui.Packages", tmp_path / "old")
     assert old.returncode != 0
-    assert "wb-mqtt-homeui (= 2.238.5)" in old.stdout + old.stderr
+    assert "wb-mqtt-homeui (= 2.238.6)" in old.stdout + old.stderr
 
 
 def test_debian_package_systemd_entrypoint_runs_from_clean_extracted_tree(tmp_path):
