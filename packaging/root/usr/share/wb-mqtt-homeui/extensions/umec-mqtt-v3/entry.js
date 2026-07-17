@@ -1,11 +1,9 @@
 const messages = {
   en: {
-    access: "Through WirenBoard WebUI",
     all: "All",
     backToDevices: "Back to devices",
     clearSelection: "Clear selection",
     command: "Command",
-    configured: "configured",
     connection: "Connection",
     connect: "Connect",
     controlCount: "Controls",
@@ -15,12 +13,10 @@ const messages = {
     controlsFor: "Controls for",
     deviceError: "Device error",
     deviceStale: "Device data stale",
-    deviceId: "Device",
     error: "Error",
     help: "Help",
     filter: "Filter",
     heartbeat: "Heartbeat, seconds",
-    host: "Host",
     language: "Language",
     liveState: "Live state",
     loading: "Loading",
@@ -42,7 +38,6 @@ const messages = {
     password: "Password",
     passwordHint: "leave blank to keep current",
     physical: "Physical",
-    port: "Port",
     publish: "Publish",
     published: "Published",
     publishing: "Publishing",
@@ -64,33 +59,35 @@ const messages = {
     services: "Services",
     stableId: "Stable ID",
     status: "Status",
-    statusConnected: "connected",
-    statusConnecting: "connecting",
-    statusDisconnected: "disconnected",
-    tenant: "Tenant",
+    statusConnected: "Connected",
+    statusConnecting: "Connecting",
+    statusDisconnected: "Disconnected",
+    statusError: "Error",
+    connectionReason: "The platform connection is unavailable. Try again or open Help.",
+    publicationSummary: "Publishing devices: {published} of {total}",
+    publicationErrors: "Devices with errors: {count}",
+    publicationStale: "Devices with stale data: {count}",
+    devicesAndChannels: "Devices and channels",
+    configureChannels: "Configure channels",
+    disconnectPlatform: "Disconnect from platform",
+    disconnectConfirm: "Disconnect this controller from the platform? You will need to activate it again to resume publication.",
+    disconnecting: "Disconnecting...",
+    publishDevice: "Publish",
     threshold: "Threshold",
-    tls: "TLS",
-    transport: "Transport",
-    secureTcp: "Secure MQTT TCP",
-    secureWebsocket: "Secure MQTT WebSocket",
-    websocketPath: "WebSocket path",
-    protocolVersion: "MQTT wire version",
-    mtls: "mTLS client authentication",
-    notConfigured: "not configured",
     type: "Type",
     valueAvailable: "Current value available",
     writeFailure: "Write failure",
     yes: "yes"
     ,platformOrigin: "HTTPS platform address", continue: "Continue", activate: "Open activation page",
     activationCode: "Activation code", resetLocal: "Disconnect device", provisioning: "Device activation",
-    connectedManual: "Connected with an existing local profile", diagnostics: "Advanced diagnostics", authMode: "Authentication", passwordProfile: "Username/password", mtlsProfile: "Client certificate", d2pAck: "Telemetry ACK",
-    mainTab: "Connection", devicesTab: "Devices", helpTab: "Help", helpTitle: "Connect a device or gateway to UMEC MQTT v3",
+    connectedManual: "Connected",
+    mainTab: "Connection", devicesTab: "Devices and channels", helpTab: "Help", helpTitle: "Connect a device or gateway to UMEC MQTT v3",
     helpIntro: "Enter one HTTPS platform address, approve the displayed Device Authorization code, and the device securely obtains its own MQTT identity.",
-    helpIdentityTitle: "Device and platform identity", helpIdentity: "This WirenBoard package reports the physical gateway identity. The platform binds it and issues the logical UMEC MQTT v3 device ID; do not invent that ID in HomeUI.",
-    helpOperatorTitle: "Operator", helpOperator: "Install the approved package, open this integration, complete device activation, select physical devices and their controls, then confirm that local and platform MQTT are connected.",
-    helpAdminTitle: "Platform administrator", helpAdmin: "Bind the reported device identity to the intended tenant, issue a unique MQTT identity with exact per-device permissions, and verify the root Hub asset, child assets, current state, and history.",
-    helpResetTitle: "Reset and revocation", helpReset: "Local reset removes only the local identity and pending state. The platform administrator must revoke the issued identity separately.",
-    provisioningUnavailable: "Device activation status is temporarily unavailable. Diagnostics and devices remain available.",
+    helpIdentityTitle: "Controller name", helpIdentity: "The platform receives the controller's stable human name separately from its technical identity. Renaming it on the platform is preserved.",
+    helpOperatorTitle: "Publishing", helpOperator: "Enable Publish for each required device, then configure which channels it sends.",
+    helpAdminTitle: "If connection fails", helpAdmin: "Open Connection and repeat activation. If the error remains, provide the support bundle to your administrator.",
+    helpResetTitle: "Disconnecting", helpReset: "Disconnecting stops publication. Existing platform data and history are not deleted.",
+    provisioningUnavailable: "Connection status is temporarily unavailable. Try again later.",
     wizardTitle: "Connect to platform", wizardIntro: "Enter the public HTTPS address of the UMEC platform. The device will request an activation code and then receive its MQTT profile from the platform.",
     wizardStepPlatform: "1. Platform address", wizardStepApprove: "2. Approve the code", wizardStepConnect: "3. Automatic MQTT connection",
     wizardPending: "Activation is in progress. Open the activation page, approve the code, then return here.", wizardConnected: "Connection profile is active",
@@ -98,12 +95,10 @@ const messages = {
     newCode: "Get a new code", stateDiscovering: "Requesting an activation code", stateAwaitingUser: "Sign in and approve the device", stateAuthorized: "Getting the connection profile", stateExchanging: "Installing the secure profile", stateMqttConnecting: "MQTT is connecting and sending devices", stateConnected: "Device connected", stateAccessDenied: "Activation was cancelled or denied", stateExpired: "The activation code expired", stateFailed: "Activation failed. Request a new code."
   },
   ru: {
-    access: "Через WirenBoard WebUI",
     all: "Все",
     backToDevices: "Назад к устройствам",
     clearSelection: "Снять выделение",
     command: "Команда",
-    configured: "задан",
     connection: "Подключение",
     connect: "Подключить",
     controlCount: "Каналы",
@@ -113,12 +108,10 @@ const messages = {
     controlsFor: "Каналы устройства",
     deviceError: "Ошибка устройства",
     deviceStale: "Данные устройства устарели",
-    deviceId: "Устройство",
     error: "Ошибка",
     help: "Помощь",
     filter: "Фильтр",
     heartbeat: "Период heartbeat, секунд",
-    host: "Хост",
     language: "Язык",
     liveState: "Текущее состояние",
     loading: "Загрузка",
@@ -140,7 +133,6 @@ const messages = {
     password: "Пароль",
     passwordHint: "оставьте пустым, чтобы сохранить текущий",
     physical: "Физические",
-    port: "Порт",
     publish: "Публиковать",
     published: "Публикуется",
     publishing: "Публикуется",
@@ -162,33 +154,35 @@ const messages = {
     services: "Сервисы",
     stableId: "Стабильный ID",
     status: "Статус",
-    statusConnected: "подключено",
-    statusConnecting: "подключение",
-    statusDisconnected: "отключено",
-    tenant: "Тенант",
+    statusConnected: "Подключено",
+    statusConnecting: "Подключается",
+    statusDisconnected: "Отключено",
+    statusError: "Ошибка",
+    connectionReason: "Нет связи с платформой. Повторите попытку или откройте раздел «Помощь».",
+    publicationSummary: "Публикуется устройств: {published} из {total}",
+    publicationErrors: "Устройств с ошибками: {count}",
+    publicationStale: "Устройств с устаревшими данными: {count}",
+    devicesAndChannels: "Устройства и каналы",
+    configureChannels: "Настроить каналы",
+    disconnectPlatform: "Отключить от платформы",
+    disconnectConfirm: "Отключить этот контроллер от платформы? Чтобы возобновить публикацию, потребуется повторная активация.",
+    disconnecting: "Отключение...",
+    publishDevice: "Публиковать",
     threshold: "Порог",
-    tls: "TLS",
-    transport: "Транспорт",
-    secureTcp: "Защищённый MQTT TCP",
-    secureWebsocket: "Защищённый MQTT WebSocket",
-    websocketPath: "Путь WebSocket",
-    protocolVersion: "Версия протокола MQTT",
-    mtls: "Клиентская аутентификация mTLS",
-    notConfigured: "не настроена",
     type: "Тип",
     valueAvailable: "Текущее значение получено",
     writeFailure: "Ошибка записи",
     yes: "да"
     ,platformOrigin: "HTTPS-адрес платформы", continue: "Продолжить", activate: "Открыть страницу активации",
     activationCode: "Код активации", resetLocal: "Отключить устройство", provisioning: "Активация устройства",
-    connectedManual: "Подключено существующим локальным профилем", diagnostics: "Расширенная диагностика", authMode: "Аутентификация", passwordProfile: "Логин/пароль", mtlsProfile: "Клиентский сертификат", d2pAck: "ACK телеметрии",
-    mainTab: "Подключение", devicesTab: "Устройства", helpTab: "Помощь", helpTitle: "Подключение устройства или шлюза к UMEC MQTT v3",
+    connectedManual: "Подключено",
+    mainTab: "Подключение", devicesTab: "Устройства и каналы", helpTab: "Помощь", helpTitle: "Подключение устройства или шлюза к UMEC MQTT v3",
     helpIntro: "Введите один HTTPS-адрес платформы и подтвердите показанный Device Authorization код: устройство безопасно получит собственную MQTT identity.",
-    helpIdentityTitle: "Идентичность устройства и платформы", helpIdentity: "Этот пакет WirenBoard сообщает физическую идентичность шлюза. Платформа связывает её и выдаёт логический UMEC MQTT v3 device ID; не придумывайте этот ID в HomeUI.",
-    helpOperatorTitle: "Оператор", helpOperator: "Установите утверждённый пакет, откройте эту интеграцию, выполните активацию, выберите физические устройства и каналы, затем проверьте подключение local и platform MQTT.",
-    helpAdminTitle: "Администратор платформы", helpAdmin: "Привяжите identity устройства к нужному tenant, выдайте уникальную MQTT identity с точными правами устройства и проверьте root Hub asset, дочерние assets, текущее состояние и историю.",
-    helpResetTitle: "Reset и отзыв", helpReset: "Локальный reset удаляет только локальную identity и pending state. Выданную identity отдельно отзывает администратор платформы.",
-    provisioningUnavailable: "Статус активации временно недоступен. Диагностика и устройства остаются доступны.",
+    helpIdentityTitle: "Имя контроллера", helpIdentity: "Платформа получает стабильное человеческое имя контроллера отдельно от его технической идентичности. Переименование на платформе сохраняется.",
+    helpOperatorTitle: "Публикация", helpOperator: "Включите «Публиковать» для нужных устройств, затем настройте передаваемые каналы.",
+    helpAdminTitle: "Если нет подключения", helpAdmin: "Откройте раздел «Подключение» и повторите активацию. Если ошибка осталась, передайте администратору пакет поддержки.",
+    helpResetTitle: "Отключение", helpReset: "Отключение останавливает публикацию. Существующие данные и история на платформе не удаляются.",
+    provisioningUnavailable: "Статус подключения временно недоступен. Повторите попытку позже.",
     wizardTitle: "Подключение к платформе", wizardIntro: "Введите публичный HTTPS-адрес платформы UMEC. Устройство запросит код активации, а затем получит MQTT-профиль от платформы.",
     wizardStepPlatform: "1. Адрес платформы", wizardStepApprove: "2. Подтверждение кода", wizardStepConnect: "3. Автоматическое MQTT-подключение",
     wizardPending: "Активация выполняется. Откройте страницу активации, подтвердите код и вернитесь сюда.", wizardConnected: "Профиль подключения активен",
@@ -269,38 +263,6 @@ function mount(root, context) {
       protocolVersion: config.platform.protocol_version,
     };
     render();
-  };
-
-  const saveConfig = async (event) => {
-    event.preventDefault();
-    if (!isAdmin) return;
-    state.saving = true;
-    state.messageKey = "";
-    readConfigForm(root, state.form);
-    render();
-    try {
-      await context.api.put("/config", {
-        config: {
-          platform: {
-            host: state.form.platformHost,
-            port: Number(state.form.platformPort),
-            tenant: state.form.tenant,
-            device_id: state.form.deviceId,
-            tls: true,
-            transport: state.form.transport,
-            websocket_path: state.form.websocketPath || "/mqtt",
-            protocol_version: state.form.protocolVersion
-          }
-        }
-      });
-      state.messageKey = "saved";
-      await load();
-    } catch (_error) {
-      state.messageKey = "requestFailed";
-    } finally {
-      state.saving = false;
-      render();
-    }
   };
 
   const toggleModule = async (id, published) => {
@@ -439,7 +401,7 @@ function mount(root, context) {
   </div>`;
 
   const tabs = () => `<nav class="umec-tabs" aria-label="UMEC MQTT v3">
-    <button type="button" data-tab="main" class="${state.activeTab === "main" ? "umec-tab-active" : "umec-secondary"}">${escapeHtml(t(mainTabKey(state)))}</button>
+    ${showConnectionTab(state) ? `<button type="button" data-tab="main" class="${state.activeTab === "main" ? "umec-tab-active" : "umec-secondary"}">${escapeHtml(t("mainTab"))}</button>` : `<button type="button" data-tab="main" class="${state.activeTab === "main" ? "umec-tab-active" : "umec-secondary"}">${escapeHtml(t("devicesTab"))}</button>`}
     <button type="button" data-tab="help" class="${state.activeTab === "help" ? "umec-tab-active" : "umec-secondary"}">${escapeHtml(t("helpTab"))}</button>
   </nav>`;
 
@@ -456,19 +418,17 @@ function mount(root, context) {
   const renderDeviceView = () => {
     const p = state.provisioning;
     const provisioningPanel = provisioningStatusPanel(p, state, t, context);
-    const diagnosticsPanel = renderDiagnosticsPanel(state, t, context);
     const needsWizard = isProvisioningWizardState(p, state.status);
     if (needsWizard) {
       return `
         <section class="umec-section umec-wizard-shell">
-          <div class="umec-heading"><h2>UMEC MQTT v3</h2>${languageControl()}</div>
+          <div class="umec-heading"><h2>UMEC MQTT v3</h2>${languageControl()}</div>${tabs()}
           <div class="umec-wizard-intro"><h3>${escapeHtml(t("wizardTitle"))}</h3><p>${escapeHtml(t("wizardIntro"))}</p></div>
         </section>
         ${provisioningPanel}
         ${statusMessage(state, t, isAdmin)}
       `;
     }
-    const authMode = state.config.platform.mtls_configured ? t("mtlsProfile") : t("passwordProfile");
     const visible = state.modules.filter((item) => {
       const needle = state.search.trim().toLowerCase();
       if (state.filter !== "all" && item.type !== state.filter) return false;
@@ -477,20 +437,10 @@ function mount(root, context) {
     return `
       <section class="umec-section">
         <div class="umec-heading"><h2>UMEC MQTT v3</h2>${languageControl()}</div>${tabs()}
-        <div class="umec-grid">
-          ${field(t("access"), t("access"))}
-          ${field(t("mqtt"), `${translatedStatus(state.status.localMqttStatus, t)} / ${translatedStatus(state.status.platformMqttStatus, t)}`)}
-          ${field(t("tenant"), state.config.platform.tenant)}
-          ${field(t("deviceId"), state.config.platform.device_id)}
-          ${field(t("tls"), state.config.platform.tls ? t("yes") : t("no"))}
-          ${field(t("transport"), state.config.platform.transport === "websocket" ? t("secureWebsocket") : t("secureTcp"))}
-          ${field(t("authMode"), authMode)}
-          ${field(t("d2pAck"), state.status.d2pAckMode ? t("yes") : t("no"))}
-          ${field(t("status"), `${state.status.moduleCount || 0}/${state.status.discoveredModuleCount || 0}`)}
-        </div>
+        ${connectionSummary(state, t)}
+        ${publicationSummary(state, t)}
       </section>
       ${provisioningPanel}
-      ${diagnosticsPanel}
       <section class="umec-section">
         <div class="umec-toolbar">
           <label class="umec-visually-hidden" for="umec-device-search">${escapeHtml(t("search"))}</label>
@@ -504,7 +454,7 @@ function mount(root, context) {
           </select>
         </div>
         <div class="umec-table umec-device-table" role="table">
-          <div class="umec-row umec-device-row umec-head" role="row"><span>${t("name")}</span><span>${t("model")}</span><span>${t("stableId")}</span><span>${t("type")}</span><span>${t("published")}</span><span>${t("controls")}</span></div>
+          <div class="umec-row umec-device-row umec-head" role="row"><span>${t("name")}</span><span>${t("model")}</span><span>${t("status")}</span><span>${t("publishDevice")}</span><span>${t("controls")}</span></div>
           ${visible.map((item) => deviceRow(item, t, isAdmin, state.saving)).join("")}
         </div>
       </section>
@@ -522,11 +472,9 @@ function mount(root, context) {
     return `
       <section class="umec-section">
         <div class="umec-heading"><div><button type="button" class="umec-secondary" data-back>${escapeHtml(t("backToDevices"))}</button><h2>${escapeHtml(t("controlsFor"))}: ${escapeHtml(state.selectedDevice.name || deviceId)}</h2></div>${languageControl()}</div>
-        <div class="umec-grid">
-          ${field(t("stableId"), deviceId)}
+        <div class="umec-grid umec-channel-summary">
           ${field(t("model"), state.selectedDevice.model || "")}
           ${field(t("status"), state.selectedDevice.online ? t("online") : t("offline"))}
-          ${field(t("published"), state.selectedDevice.published ? t("publishing") : t("retainedNotDeleted"))}
           ${field(t("deviceError"), deviceErrors.length ? deviceErrors.map((code) => translatedError(code, t)).join(", ") : t("noError"))}
           ${field(t("controlCount"), state.controls.length)}
         </div>
@@ -541,7 +489,7 @@ function mount(root, context) {
         ${!isAdmin ? `<p class="umec-readonly">${escapeHtml(t("operatorReadOnly"))}</p>` : ""}
         ${state.loadingControls ? `<p role="status">${escapeHtml(t("loading"))}</p>` : `
           <div class="umec-table umec-controls-table" role="table">
-            <div class="umec-row umec-control-row umec-head" role="row"><span>${t("publish")}</span><span>${t("name")}</span><span>${t("stableId")}</span><span>${t("type")}</span><span>${t("liveState")}</span><span>${t("threshold")}</span><span>${t("heartbeat")}</span></div>
+            <div class="umec-row umec-control-row umec-head" role="row"><span>${t("publish")}</span><span>${t("name")}</span><span>${t("status")}</span></div>
             ${controls.map((control) => controlRow(control, t, isAdmin, state.saving, Boolean(state.selectedDevice.online))).join("")}
           </div>
           ${controls.length ? "" : `<p class="umec-empty" role="status">${escapeHtml(emptyDiagnostic)}</p>`}
@@ -556,7 +504,6 @@ function mount(root, context) {
     for (const button of root.querySelectorAll("[data-language]")) {
       button.addEventListener("click", () => {
         if (state.selectedDevice) readControlForm(root, state.controls);
-        else readConfigForm(root, state.form);
         state.language = button.dataset.language;
         render();
       });
@@ -584,25 +531,25 @@ function mount(root, context) {
     const provisioningReset = root.querySelector("[data-reset-provisioning]");
     if (provisioningReset) {
       provisioningReset.addEventListener("click", async () => {
+        if (!window.confirm(t("disconnectConfirm"))) return;
         state.messageKey = "";
+        state.saving = true;
+        render();
         try {
           state.provisioning = await context.api.post("/provisioning-reset", {});
           state.provisioningUnavailable = false;
           await load();
         } catch (_error) {
           state.messageKey = "requestFailed";
+          state.saving = false;
           render();
         }
       });
     }
-    const configForm = root.querySelector("#umec-config-form");
-    if (configForm) configForm.addEventListener("submit", saveConfig);
     const searchInput = root.querySelector("[name=search]");
     if (searchInput) searchInput.addEventListener("input", (event) => { state.search = event.target.value; render(); });
     const filterInput = root.querySelector("[name=filter]");
     if (filterInput) filterInput.addEventListener("change", (event) => { state.filter = event.target.value; render(); });
-    const transportInput = root.querySelector("[name=transport]");
-    if (transportInput) transportInput.addEventListener("change", (event) => { readConfigForm(root, state.form); state.form.transport = event.target.value; render(); });
     for (const button of root.querySelectorAll("[data-module-id]")) {
       button.addEventListener("click", () => toggleModule(button.dataset.moduleId, button.dataset.published === "true"));
     }
@@ -657,32 +604,12 @@ function provisioningStatusPanel(p, state, t, context) {
     : "";
   const steps = wizard ? `<ol class="umec-wizard-steps"><li>${escapeHtml(t("wizardStepPlatform"))}</li><li>${escapeHtml(t("wizardStepApprove"))}</li><li>${escapeHtml(t("wizardStepConnect"))}</li></ol>` : "";
   const reset = connected
-    ? `<button type="button" data-reset-provisioning ${!isAdmin ? "disabled" : ""}>${escapeHtml(t("resetLocal"))}</button>`
+    ? `<div class="umec-disconnect-action"><button type="button" class="umec-danger-secondary" data-reset-provisioning ${!isAdmin || state.saving ? "disabled" : ""} aria-busy="${state.saving ? "true" : "false"}">${escapeHtml(t(state.saving ? "disconnecting" : "disconnectPlatform"))}</button></div>`
     : "";
+  if (connected) return `<section class="umec-connection-action">${reset}</section>`;
   return `<section class="umec-section ${wizard ? "umec-provisioning-wizard" : ""}"><h3>${escapeHtml(t("provisioning"))}</h3>
     ${steps}<p role="status">${escapeHtml(statusText)}</p>${activation}${form}${reset}
   </section>`;
-}
-
-function renderDiagnosticsPanel(state, t, context) {
-  const isAdmin = context.contractVersion === 1 && context.role === "admin";
-  return `<details class="umec-section umec-diagnostics">
-    <summary>${escapeHtml(t("diagnostics"))}</summary>
-    <form id="umec-config-form">
-      <h3>${escapeHtml(t("connection"))}</h3>
-      <div class="umec-form-grid">
-        ${input(t("host"), "platformHost", state.form.platformHost, isAdmin)}
-        ${input(t("port"), "platformPort", state.form.platformPort, isAdmin, "number")}
-        ${input(t("tenant"), "tenant", state.form.tenant, isAdmin)}
-        ${input(t("deviceId"), "deviceId", state.form.deviceId, isAdmin)}
-        ${selectInput(t("transport"), "transport", [["tcp", t("secureTcp")], ["websocket", t("secureWebsocket")]], state.form.transport, isAdmin)}
-        ${selectInput(t("protocolVersion"), "protocolVersion", [["3.1.1", "3.1.1"], ["5.0", "5.0"]], state.form.protocolVersion, isAdmin)}
-        ${state.form.transport === "websocket" ? input(t("websocketPath"), "websocketPath", state.form.websocketPath, isAdmin) : ""}
-        ${field(t("mtls"), state.config.platform.mtls_configured ? t("configured") : t("notConfigured"))}
-      </div>
-      <button type="submit" ${!isAdmin || state.saving ? "disabled" : ""}>${escapeHtml(state.saving ? t("loading") : t("save"))}</button>
-    </form>
-  </details>`;
 }
 
 function isProvisioningWizardState(p, status) {
@@ -698,8 +625,37 @@ function hasProvisionedIdentity(p, status) {
     || ["connected_manual_or_imported", "connected", "provisioned"].includes(p.state);
 }
 
-function mainTabKey(state) {
-  return hasProvisionedIdentity(state.provisioning, state.status) ? "devicesTab" : "mainTab";
+function showConnectionTab(state) {
+  return connectionState(state) !== "connected";
+}
+
+function connectionState(state) {
+  const p = state.provisioning || {};
+  if (p.errorCode || ["access_denied", "expired", "failed"].includes(p.state)) return "error";
+  if (state.status && state.status.platformMqttConnected) return "connected";
+  if (["discovering", "authorizing", "awaiting_user", "authorized", "exchanging", "mqtt_connecting"].includes(p.state)
+      || (state.status && state.status.platformMqttStatus === "connecting")) return "connecting";
+  if (["connected", "connected_manual_or_imported", "provisioned"].includes(p.state)) return "disconnected";
+  return "disconnected";
+}
+
+function connectionSummary(state, t) {
+  const value = connectionState(state);
+  const label = t({connected: "statusConnected", connecting: "statusConnecting", disconnected: "statusDisconnected", error: "statusError"}[value]);
+  const reason = value === "error" ? `<p class="umec-status-reason">${escapeHtml(t("connectionReason"))}</p>` : "";
+  return `<div class="umec-connection-summary" data-connection-state="${value}"><span>${escapeHtml(t("connection"))}</span><strong>${escapeHtml(label)}</strong>${reason}</div>`;
+}
+
+function interpolate(template, values) {
+  return Object.entries(values).reduce((text, [key, value]) => text.replace(`{${key}}`, String(value)), template);
+}
+
+function publicationSummary(state, t) {
+  const total = Number(state.status.discoveredModuleCount ?? state.modules.length ?? 0);
+  const published = Number(state.status.moduleCount ?? state.modules.filter((item) => item.published).length);
+  const errorCount = state.modules.filter((item) => Array.isArray(item.errors) && item.errors.length).length;
+  const staleCount = state.modules.filter((item) => Array.isArray(item.errors) && item.errors.includes("device_stale")).length;
+  return `<div class="umec-publication-summary"><strong>${escapeHtml(interpolate(t("publicationSummary"), {published, total}))}</strong>${errorCount ? `<span class="umec-error">${escapeHtml(interpolate(t("publicationErrors"), {count: errorCount}))}</span>` : ""}${staleCount ? `<span>${escapeHtml(interpolate(t("publicationStale"), {count: staleCount}))}</span>` : ""}</div>`;
 }
 
 function provisioningStatusText(payload, t) {
@@ -738,14 +694,6 @@ function platformOriginValue(config) {
   return origin.startsWith("http://") || origin.startsWith("https://") ? origin : `https://${origin}`;
 }
 
-function readConfigForm(root, target) {
-  const form = root.querySelector("#umec-config-form");
-  if (!form) return;
-  for (const key of ["platformHost", "platformPort", "tenant", "deviceId", "transport", "protocolVersion", "websocketPath"]) {
-    if (form.elements[key]) target[key] = form.elements[key].value;
-  }
-}
-
 function readControlForm(root, controls) {
   const byId = new Map(controls.map((control) => [control.id, control]));
   for (const row of root.querySelectorAll("[data-control-row]")) {
@@ -753,23 +701,11 @@ function readControlForm(root, controls) {
     if (!control) continue;
     const selected = row.querySelector("[data-control-selected]");
     if (selected) control.selected = selected.checked;
-    const heartbeat = row.querySelector("[data-heartbeat]");
-    if (heartbeat) control.heartbeatSec = heartbeat.value;
-    const threshold = row.querySelector("[data-threshold]");
-    if (threshold) control.threshold = threshold.value;
   }
 }
 
 function field(label, value) {
   return `<div class="umec-field"><span>${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`;
-}
-
-function input(label, name, value, enabled, type = "text", placeholder = "") {
-  return `<label><span>${escapeHtml(label)}</span><input name="${name}" type="${type}" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" ${enabled ? "" : "disabled"}></label>`;
-}
-
-function selectInput(label, name, choices, current, enabled) {
-  return `<label><span>${escapeHtml(label)}</span><select name="${name}" ${enabled ? "" : "disabled"}>${choices.map(([value, text]) => option(value, text, current)).join("")}</select></label>`;
 }
 
 function option(value, label, current) {
@@ -778,12 +714,11 @@ function option(value, label, current) {
 
 function deviceRow(item, t, enabled, saving) {
   return `<div class="umec-row umec-device-row" role="row">
-    <span>${escapeHtml(item.name)}</span>
+    <span class="umec-device-name"><b>${escapeHtml(item.name)}</b><small>${escapeHtml(t(item.type) || item.type)}</small></span>
     <span>${escapeHtml(item.model)}</span>
-    <span class="umec-native-id">${escapeHtml(item.stableId)}</span>
-    <span>${escapeHtml(t(item.type) || item.type)}</span>
-    <button type="button" data-module-id="${escapeHtml(item.stableId)}" data-published="${item.published ? "true" : "false"}" ${!enabled || saving ? "disabled" : ""}>${escapeHtml(item.published ? t("disconnect") : t("connect"))}</button>
-    <button type="button" class="umec-secondary" data-controls-id="${escapeHtml(item.stableId)}" ${saving ? "disabled" : ""}>${escapeHtml(t("controls"))}</button>
+    <span class="${Array.isArray(item.errors) && item.errors.length ? "umec-error" : ""}">${escapeHtml(Array.isArray(item.errors) && item.errors.length ? item.errors.map((code) => translatedError(code, t)).join(", ") : (item.online ? t("online") : t("offline")))}</span>
+    <label class="umec-switch"><input type="checkbox" role="switch" aria-label="${escapeHtml(`${t("publishDevice")}: ${item.name}`)}" data-module-id="${escapeHtml(item.stableId)}" data-published="${item.published ? "true" : "false"}" ${item.published ? "checked" : ""} ${!enabled || saving ? "disabled" : ""}><span>${escapeHtml(t("publishDevice"))}</span></label>
+    ${item.published ? `<button type="button" class="umec-secondary" data-controls-id="${escapeHtml(item.stableId)}" ${saving ? "disabled" : ""}>${escapeHtml(t("configureChannels"))}</button>` : `<span aria-hidden="true"></span>`}
   </div>`;
 }
 
@@ -791,24 +726,10 @@ function controlRow(control, t, enabled, saving, deviceOnline) {
   const disabled = !enabled || saving;
   const errors = Array.isArray(control.errors) ? control.errors : [];
   const availability = errors.length ? errors.map((code) => translatedError(code, t)).join(", ") : (!deviceOnline ? t("offline") : (control.hasValue ? t("valueAvailable") : t("noValue")));
-  const source = control.lastSource === "wb_retained" ? t("sourceRetained") : (control.lastSource === "wb_live" ? t("sourceLive") : t("sourceUnknown"));
-  const received = control.receivedAt ? formatReceivedAt(control.receivedAt) : t("notApplicable");
-  const retention = control.platformRetention === "publishing" ? t("publishing") : t("retainedNotDeleted");
-  const live = `${availability}; ${t("source")}: ${source}; ${t("receivedAt")}: ${received}; ${retention}`;
-  const threshold = control.kind !== "command" && control.valueType === "number"
-    ? `<label><span class="umec-mobile-label">${escapeHtml(t("threshold"))}</span><input data-threshold type="number" min="0" step="any" value="${escapeHtml(control.threshold)}" ${disabled || !control.selected ? "disabled" : ""}></label>`
-    : `<span>${escapeHtml(t("notApplicable"))}</span>`;
-  const heartbeat = control.kind !== "command"
-    ? `<label><span class="umec-mobile-label">${escapeHtml(t("heartbeat"))}</span><input data-heartbeat type="number" min="1" max="86400" step="1" value="${escapeHtml(control.heartbeatSec)}" ${disabled || !control.selected ? "disabled" : ""}></label>`
-    : `<span>${escapeHtml(t("notApplicable"))}</span>`;
   return `<div class="umec-row umec-control-row" role="row" data-control-row="${escapeHtml(control.id)}">
     <label class="umec-publish-check"><span class="umec-mobile-label">${escapeHtml(t("publish"))}</span><input data-control-selected type="checkbox" ${control.selected ? "checked" : ""} ${disabled ? "disabled" : ""}></label>
     <span><b>${escapeHtml(control.name)}</b><small>${escapeHtml(t(control.kind))}</small></span>
-    <span class="umec-native-id">${escapeHtml(control.stableId)}</span>
-    <span>${escapeHtml(control.type)}</span>
-    <span class="${errors.length ? "umec-error" : ""}">${escapeHtml(live)}</span>
-    ${threshold}
-    ${heartbeat}
+    <span class="${errors.length ? "umec-error" : ""}">${escapeHtml(availability)}</span>
   </div>`;
 }
 
@@ -816,16 +737,6 @@ function statusMessage(state, t, isAdmin) {
   const message = state.messageKey ? `<p role="${state.messageKey === "requestFailed" ? "alert" : "status"}" class="umec-message">${escapeHtml(t(state.messageKey))}</p>` : "";
   const readonly = !isAdmin && !state.selectedDevice ? `<p class="umec-readonly">${escapeHtml(t("operatorReadOnly"))}</p>` : "";
   return `${message}${readonly}`;
-}
-
-function translatedStatus(status, t) {
-  const key = { connected: "statusConnected", connecting: "statusConnecting", disconnected: "statusDisconnected" }[status];
-  return key ? t(key) : String(status || "");
-}
-
-function formatReceivedAt(value) {
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toISOString().replace("T", " ").replace(".000Z", "Z");
 }
 
 function translatedError(code, t) {
@@ -845,22 +756,22 @@ function escapeHtml(value) {
 }
 
 const styles = `
-.umec-page{display:flex;flex-direction:column;gap:16px;max-width:1240px;margin:0 auto;padding:16px;color:var(--text-color,#1f2933)}
-.umec-section{border:1px solid var(--border-color,#d7dde5);border-radius:8px;padding:16px;background:var(--card-bg,#fff)}
-.umec-section h2,.umec-section h3{margin:0 0 14px;font-size:20px;font-weight:600}.umec-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px}.umec-heading h2{margin:12px 0 0}
+.umec-page{display:flex;flex-direction:column;gap:16px;max-width:1240px;width:100%;margin:0 auto;padding:16px;box-sizing:border-box;color:var(--text-color,var(--wb-text-color,#1f2933));font-family:var(--font-family,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif);font-size:14px;line-height:1.45;letter-spacing:0;overflow-wrap:break-word}
+.umec-page *{box-sizing:border-box;letter-spacing:0}.umec-section{border:1px solid var(--border-color,var(--wb-border-color,#d7dde5));border-radius:8px;padding:16px;background:var(--card-bg,var(--wb-card-bg,#fff));min-width:0}
+.umec-section h2,.umec-section h3{margin:0 0 14px;font-size:20px;line-height:1.25;font-weight:600}.umec-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px;min-width:0}.umec-heading h2{margin:10px 0 0;overflow-wrap:anywhere}
 .umec-language{display:inline-flex;align-items:center;flex:none}.umec-language>span{margin-right:8px;font-size:12px;color:var(--text-muted,#667085)}
-.umec-page button{cursor:pointer;min-height:36px;border:1px solid var(--primary-color,#2f80ed);border-radius:6px;background:var(--primary-color,#2f80ed);color:#fff;padding:6px 12px;white-space:nowrap}.umec-page button.umec-secondary{background:transparent;color:var(--primary-color,#2f80ed)}
-.umec-language button{min-height:30px;border-radius:0;background:transparent;color:inherit;padding:3px 8px}.umec-language button:nth-of-type(1){border-radius:6px 0 0 6px}.umec-language button:nth-of-type(2){margin-left:-1px;border-radius:0 6px 6px 0}.umec-language button.umec-language-active{position:relative;background:var(--primary-color,#2f80ed);color:#fff}
+.umec-page button,.umec-button{cursor:pointer;min-height:44px;border:1px solid var(--primary-color,var(--wb-primary-color,#2768b2));border-radius:6px;background:var(--primary-color,var(--wb-primary-color,#2768b2));color:#fff;padding:9px 14px;line-height:1.25;text-decoration:none;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;font:inherit;font-weight:500}.umec-page button.umec-secondary{background:transparent;color:var(--primary-color,var(--wb-primary-color,#2768b2))}.umec-page button.umec-danger-secondary{background:transparent;border-color:var(--error-color,#b42318);color:var(--error-color,#b42318)}
+.umec-language button{min-height:36px;border-radius:0;background:transparent;color:inherit;padding:5px 10px}.umec-language button:nth-of-type(1){border-radius:6px 0 0 6px}.umec-language button:nth-of-type(2){margin-left:-1px;border-radius:0 6px 6px 0}.umec-language button.umec-language-active{position:relative;background:var(--primary-color,var(--wb-primary-color,#2768b2));color:#fff}
 .umec-grid,.umec-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.umec-field,.umec-form-grid label{display:flex;flex-direction:column;gap:6px;min-width:0}.umec-field span,.umec-form-grid span,.umec-mobile-label{font-size:12px;color:var(--text-muted,#667085)}.umec-field b{font-size:14px;overflow-wrap:anywhere}
-.umec-diagnostics summary{cursor:pointer}.umec-tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}.umec-wizard-intro{max-width:70ch}.umec-wizard-intro p{line-height:1.55}.umec-wizard-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 14px;padding:0;list-style:none}.umec-wizard-steps li{border:1px solid var(--border-color,#d7dde5);border-radius:8px;padding:10px;background:var(--input-bg,#fff)}.umec-wizard-form{display:flex;flex-direction:column;align-items:flex-start;gap:12px;max-width:760px}.umec-wizard-form label{display:flex;flex-direction:column;gap:6px;width:100%;min-width:0}.umec-wizard-form button{align-self:flex-start}.umec-wizard-form small{color:var(--text-muted,#667085)}.umec-activation-code{display:inline-flex;align-items:center;gap:10px;margin:8px 12px 8px 0}.umec-activation-code b{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:24px;letter-spacing:1px}.umec-tabs .umec-tab-active{font-weight:600}.umec-help-panel{max-width:78ch}.umec-help-panel h3{margin-top:20px}.umec-help-panel p{line-height:1.55}.umec-help-panel aside{margin-top:20px;padding:12px;border-left:4px solid #b45309;background:#fffbeb;color:#713f12}
-.umec-page input,.umec-page select{min-height:36px;border:1px solid var(--border-color,#cbd5e1);border-radius:6px;padding:6px 8px;background:var(--input-bg,#fff);color:inherit;box-sizing:border-box}.umec-check{justify-content:end}.umec-check input{width:18px;min-height:18px}
-.umec-page button:disabled,.umec-page input:disabled{cursor:not-allowed;opacity:.55}.umec-page button:focus-visible,.umec-page input:focus-visible,.umec-page select:focus-visible{outline:2px solid var(--primary-color,#2f80ed);outline-offset:2px}.umec-toolbar{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap}.umec-toolbar input{flex:1 1 220px}.umec-control-toolbar button{flex:none}
-.umec-table{display:flex;flex-direction:column;border-top:1px solid var(--border-color,#d7dde5)}.umec-row{display:grid;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border-color,#d7dde5)}.umec-device-row{grid-template-columns:1.25fr .85fr 1.2fr .65fr 86px 150px}.umec-control-row{grid-template-columns:64px 1.15fr 1.2fr .65fr 1fr 120px 145px}.umec-row>span{overflow-wrap:anywhere}.umec-head{font-weight:600;color:var(--text-muted,#667085)}
-.umec-control-row label{display:flex;flex-direction:column;gap:4px;min-width:0}.umec-control-row input[type=number]{width:100%}.umec-publish-check{align-items:center}.umec-publish-check input{width:20px;min-height:20px}.umec-control-row small{display:block;margin-top:3px;color:var(--text-muted,#667085)}.umec-native-id{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}.umec-error{color:var(--error-color,#b42318)}.umec-mobile-label{display:none}.umec-actions{display:flex;justify-content:flex-end;margin-top:14px}.umec-message,.umec-readonly,.umec-empty{margin:0;padding:8px 0}.umec-message{padding:8px 16px}.umec-readonly{color:var(--text-muted,#667085)}
+.umec-tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}.umec-tabs .umec-tab-active{font-weight:600}.umec-wizard-intro,.umec-help-panel{max-width:78ch}.umec-wizard-intro p,.umec-help-panel p{line-height:1.55}.umec-wizard-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 14px;padding:0;list-style:none}.umec-wizard-steps li{border:1px solid var(--border-color,#d7dde5);border-radius:8px;padding:10px;background:var(--input-bg,#fff)}.umec-wizard-form{display:flex;flex-direction:column;align-items:flex-start;gap:12px;max-width:760px}.umec-wizard-form label{display:flex;flex-direction:column;gap:6px;width:100%;min-width:0}.umec-wizard-form small{color:var(--text-muted,#667085)}.umec-activation-code{display:inline-flex;align-items:center;gap:10px;margin:8px 12px 8px 0}.umec-activation-code b{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:24px}.umec-help-panel h3{margin-top:20px}.umec-help-panel aside{margin-top:20px;padding:12px;border-left:4px solid #b45309;background:#fffbeb;color:#713f12}
+.umec-connection-summary{display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:6px 12px;margin-bottom:8px}.umec-connection-summary>span{color:var(--text-muted,#667085)}.umec-connection-summary strong{font-size:18px}.umec-status-reason{grid-column:1/-1;margin:0;color:var(--error-color,#b42318)}.umec-publication-summary{display:flex;gap:8px 18px;flex-wrap:wrap;align-items:center}.umec-publication-summary strong{font-size:16px}.umec-connection-action{display:flex;justify-content:flex-end}.umec-disconnect-action{padding:0 2px}
+.umec-page input,.umec-page select{min-height:44px;max-width:100%;border:1px solid var(--border-color,#cbd5e1);border-radius:6px;padding:8px 10px;background:var(--input-bg,#fff);color:inherit;font:inherit}.umec-page button:disabled,.umec-page input:disabled{cursor:not-allowed;opacity:.55}.umec-page button:focus-visible,.umec-page input:focus-visible,.umec-page select:focus-visible,.umec-button:focus-visible{outline:3px solid var(--focus-color,var(--primary-color,#2768b2));outline-offset:2px}.umec-toolbar{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap}.umec-toolbar input{flex:1 1 220px}.umec-control-toolbar button{flex:none}
+.umec-table{display:flex;flex-direction:column;border-top:1px solid var(--border-color,#d7dde5);min-width:0}.umec-row{display:grid;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--border-color,#d7dde5);min-width:0}.umec-device-row{grid-template-columns:minmax(150px,1.35fr) minmax(100px,.8fr) minmax(100px,.8fr) minmax(145px,.85fr) minmax(160px,auto)}.umec-control-row{grid-template-columns:minmax(110px,.45fr) minmax(180px,1.4fr) minmax(140px,1fr)}.umec-row>span{min-width:0;overflow-wrap:anywhere}.umec-head{font-weight:600;color:var(--text-muted,#667085)}.umec-device-name small,.umec-control-row small{display:block;margin-top:3px;color:var(--text-muted,#667085)}
+.umec-switch{display:flex;align-items:center;gap:9px;min-height:44px;cursor:pointer}.umec-switch input{appearance:none;width:42px;height:24px;min-height:24px;flex:none;border:1px solid var(--border-color,#98a2b3);border-radius:999px;background:#98a2b3;padding:2px;transition:background-color .15s}.umec-switch input:before{content:"";display:block;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .15s}.umec-switch input:checked{background:var(--primary-color,#2768b2);border-color:var(--primary-color,#2768b2)}.umec-switch input:checked:before{transform:translateX(18px)}.umec-switch input:disabled{cursor:not-allowed}.umec-publish-check{display:flex;align-items:center;gap:8px}.umec-publish-check input{width:22px;min-height:22px}.umec-error{color:var(--error-color,#b42318)}.umec-mobile-label{display:none}.umec-actions{display:flex;justify-content:flex-end;margin-top:14px}.umec-message,.umec-readonly,.umec-empty{margin:0;padding:8px 0}.umec-message{padding:8px 16px}.umec-readonly{color:var(--text-muted,#667085)}
 .umec-visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-@media(max-width:900px){.umec-control-row{grid-template-columns:52px 1fr 1fr}.umec-control-row>*:nth-child(n+4){grid-column:2/4}.umec-control-row label:nth-last-child(-n+2){grid-column:auto}.umec-mobile-label{display:block}.umec-head.umec-control-row{display:none}}
-@media(max-width:760px){.umec-wizard-steps{grid-template-columns:1fr}.umec-wizard-form{grid-template-columns:1fr}.umec-device-row{grid-template-columns:1fr}.umec-head.umec-device-row{display:none}.umec-page{padding:8px}.umec-section{padding:12px}.umec-heading{align-items:flex-start}.umec-language>span{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.umec-control-toolbar button{flex:1 1 auto}}
-@media(max-width:520px){.umec-heading{flex-direction:column-reverse}.umec-heading>div{max-width:100%}.umec-control-row{grid-template-columns:44px 1fr}.umec-control-row>*:nth-child(n+3){grid-column:2}.umec-control-row label:nth-last-child(-n+2){grid-column:2}.umec-toolbar>*{width:100%}.umec-actions button{width:100%}}
+@media(max-width:900px){.umec-device-row{grid-template-columns:minmax(150px,1.2fr) minmax(100px,.8fr) minmax(130px,.8fr)}.umec-device-row>*:nth-child(4){grid-column:1/2}.umec-device-row>*:nth-child(5){grid-column:2/4;justify-self:start}.umec-head.umec-device-row{display:none}.umec-mobile-label{display:block}}
+@media(max-width:760px){.umec-wizard-steps{grid-template-columns:1fr}.umec-device-row,.umec-control-row{grid-template-columns:1fr}.umec-device-row>*:nth-child(n),.umec-control-row>*:nth-child(n){grid-column:1}.umec-head{display:none}.umec-page{padding:8px}.umec-section{padding:12px}.umec-heading{align-items:flex-start}.umec-language>span{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.umec-control-toolbar button{flex:1 1 auto}.umec-device-row>button{width:100%;white-space:normal;text-align:center}.umec-connection-action{justify-content:stretch}.umec-disconnect-action,.umec-disconnect-action button{width:100%}}
+@media(max-width:520px){.umec-heading{flex-direction:column-reverse}.umec-heading>div{max-width:100%}.umec-toolbar>*{width:100%}.umec-actions button{width:100%}.umec-tabs button{flex:1 1 100%;white-space:normal}.umec-publication-summary{flex-direction:column;align-items:flex-start}}
 `;
 
 export default UmecPage;

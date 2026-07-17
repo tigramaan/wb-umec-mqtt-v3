@@ -67,6 +67,26 @@ def test_inventory_contains_exact_deviceinfo_and_model_contract():
     assert "publishPolicy" not in gpio_model["definition"]["commandsSchema"]["reboot"]["metadata"]
 
 
+def test_inventory_root_display_name_is_human_and_separate_from_logical_id():
+    message = build_inventory(
+        config(), snapshot(), message_id=10, now=200,
+        controller_display_name="Wiren Board 8 AW4OTJO3",
+    )
+
+    assert message["params"]["device"] == {
+        "id": "wb-aw4otjo3-v3",
+        "modelCode": "wirenboard-controller",
+        "displayName": "Wiren Board 8 AW4OTJO3",
+    }
+    assert message["params"]["device"]["displayName"] != message["params"]["device"]["id"]
+
+
+def test_inventory_root_display_name_rejects_unsafe_or_overlong_values():
+    for value in ("bad/topic", "A" * 129, "bad\x07name", "   "):
+        device = build_inventory(config(), snapshot(), message_id=10, controller_display_name=value)["params"]["device"]
+        assert "displayName" not in device
+
+
 def test_inventory_emits_canonical_module_display_names_from_wb_metadata():
     snap = WirenBoardSnapshot()
     snap.update_topic("/devices/WB-MSWv4/meta/name", "WB-MSW v.4 137", ts=100)

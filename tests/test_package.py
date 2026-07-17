@@ -281,8 +281,10 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
         members["data.tar.gz"],
         "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js",
     )
-    assert "Reset and revocation" in entry_text
-    assert "Reset и отзыв" in entry_text
+    assert "Disconnecting" in entry_text
+    assert "Отключение" in entry_text
+    assert "Advanced diagnostics" not in entry_text
+    assert "Расширенная диагностика" not in entry_text
     assert "local_mqtt" not in entry_text
     assert "localHost" not in entry_text
     assert "localPort" not in entry_text

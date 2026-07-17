@@ -87,6 +87,7 @@ def build_inventory(
     message_id: int | None,
     ack_enabled: int = 1,
     now: float | None = None,
+    controller_display_name: str | None = None,
 ) -> dict[str, Any]:
     current_time = float(time.time() if now is None else now)
     ts = int(current_time)
@@ -102,6 +103,7 @@ def build_inventory(
         "device": {
             "id": config.platform.device_id,
             "modelCode": "wirenboard-controller",
+            **({"displayName": _display_title(controller_display_name)} if _display_title(controller_display_name) else {}),
         },
         "modules": modules,
         "models": _build_models(

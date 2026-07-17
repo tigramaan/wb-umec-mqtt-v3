@@ -56,11 +56,11 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert "localHost" not in js
     assert "localPort" not in js
     assert "MQTT Host" not in js
-    assert js.count('input(t("host")') == 1
-    assert js.count('input(t("port")') == 1
-    assert "umec-diagnostics" in js
+    assert 'input(t("host")' not in js
+    assert 'input(t("port")' not in js
+    assert "umec-diagnostics" not in js
     assert "connected_manual_or_imported" in js
-    assert "d2pAckMode" in js
+    assert "d2pAckMode" not in js
     assert "export default UmecPage" in js
     assert 'context.contractVersion === 1 && context.role === "admin"' in js
     assert "context.isAdmin" not in js
@@ -74,9 +74,8 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert "integrations/umec-mqtt-v3-help" not in js
     assert "renderHelpView" in js
     assert 'data-tab="help"' in js
-    assert 't(mainTabKey(state))' in js
-    assert 'devicesTab: "Devices"' in js
-    assert 'devicesTab: "Устройства"' in js
+    assert 'devicesTab: "Devices and channels"' in js
+    assert 'devicesTab: "Устройства и каналы"' in js
     assert "isProvisioningWizardState" in js
     assert "hasProvisionedIdentity" in js
     assert "umec-wizard-form" in js
@@ -87,7 +86,10 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
     assert 'host === "127.0.0.1"' in js
     assert 'tenant === "unconfigured"' in js
     assert 'deviceId === "unconfigured"' in js
-    assert "renderDiagnosticsPanel" in js
+    assert "renderDiagnosticsPanel" not in js
+    assert "Advanced diagnostics" not in js
+    assert "Расширенная диагностика" not in js
+    assert "Через WirenBoard WebUI" not in js
     assert "activationHref" in js
     assert "activationUrl" in js
     assert "cancelActivation" in js
@@ -98,12 +100,12 @@ def test_extension_bundle_i18n_payload_and_no_legacy_terms():
 
 def test_internal_help_is_localized_and_safe():
     js = ENTRY.read_text(encoding="utf-8")
-    assert "Platform administrator" in js
-    assert "Администратор платформы" in js
+    assert "If connection fails" in js
+    assert "Если нет подключения" in js
     assert "device or gateway" in js
     assert "устройства или шлюза" in js
-    assert "Reset and revocation" in js
-    assert "Reset и отзыв" in js
+    assert "Disconnecting" in js
+    assert "Отключение" in js
 
 
 def test_extension_language_control_follows_homeui_and_switches_locally_for_all_roles():
@@ -122,7 +124,7 @@ def test_extension_language_control_follows_homeui_and_switches_locally_for_all_
     assert "context.isAdmin" not in handler
     assert "context.api" not in handler
     assert "readControlForm(root, state.controls);" in handler
-    assert "readConfigForm(root, state.form);" in handler
+    assert "readConfigForm" not in handler
     assert "state.language = button.dataset.language;" in handler
     assert "render();" in handler
     assert 'state.messageKey = "saved";' in js
@@ -137,29 +139,72 @@ def test_control_selector_has_large_device_ux_role_guards_and_responsive_inputs(
         "data-select-all",
         "data-clear-selection",
         "data-control-selected",
-        "data-threshold",
-        "data-heartbeat",
         "data-save-controls",
         "data-back",
         "@media(max-width:900px)",
         "@media(max-width:520px)",
         "focus-visible",
-        "umec-native-id",
-        't("disconnect") : t("connect")',
+        "role=\"switch\"",
+        "data-module-id",
+        "configureChannels",
         "controlsLoadError",
         't("controlsLoadFailed")',
         't("noDiscoveredControls")',
-        "control.lastSource",
-        "control.receivedAt",
-        "control.platformRetention",
         "umec-error",
     ):
         assert marker in js
-    assert 'control.valueType === "number"' in js
-    assert 'control.kind !== "command"' in js
+    assert 'data-threshold' not in js
+    assert 'data-heartbeat' not in js
     assert "if (!isAdmin" in js
     assert "operatorReadOnly" in js
     assert "requestFailed" in js
     assert "error.message" not in js
     assert "—" not in js
     assert "–" not in js
+
+
+def test_p24_connected_surface_has_only_user_decisions_and_accessible_layout_contract():
+    js = ENTRY.read_text(encoding="utf-8")
+    connected_renderer = js.split("const renderDeviceView = () => {", 1)[1].split("const renderControlView", 1)[0]
+
+    for forbidden in ("tenant", "device_id", "d2pAck", "mtls", "transport", "tls", "stableId\")}</span>"):
+        assert forbidden not in connected_renderer
+    for required in (
+        "connectionSummary(state, t)",
+        "publicationSummary(state, t)",
+        "data-connection-state",
+        "disconnectConfirm",
+        "Disconnect from platform",
+        "Отключить от платформы",
+        "Publishing devices: {published} of {total}",
+        "Публикуется устройств: {published} из {total}",
+        "min-height:44px",
+        "font-family:var(--font-family,system-ui,-apple-system,BlinkMacSystemFont,\"Segoe UI\",Arial,sans-serif)",
+        "letter-spacing:0",
+        "overflow-wrap:anywhere",
+        "focus-visible",
+        "aria-busy",
+    ):
+        assert required in js
+
+
+def test_p24_connection_state_matrix_is_exclusive():
+    js = ENTRY.read_text(encoding="utf-8")
+    assert 'const label = t({connected: "statusConnected", connecting: "statusConnecting", disconnected: "statusDisconnected", error: "statusError"}[value]);' in js
+    assert "localMqttStatus" not in js
+    assert "translatedStatus" not in js
+    assert " / ${" not in js
+    assert 'showConnectionTab(state) ?' in js
+    assert 'connectionState(state) !== "connected"' in js
+
+
+def test_p24_device_publication_toggle_and_channel_action_are_unambiguous():
+    js = ENTRY.read_text(encoding="utf-8")
+    row = js.split("function deviceRow", 1)[1].split("function controlRow", 1)[0]
+    assert 'type="checkbox" role="switch"' in row
+    assert 'item.published ? "checked"' in row
+    assert 'item.published ? `<button' in row
+    assert 't("configureChannels")' in row
+    assert 'item.stableId)}</span>' not in row
+    assert 't("connect")' not in row
+    assert 't("disconnect")' not in row

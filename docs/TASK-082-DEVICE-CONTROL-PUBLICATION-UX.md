@@ -1,5 +1,10 @@
 # TASK-082 Device and control publication policy UX
 
+P24 clarification and acceptance are recorded in
+[`P24-UI-UX-ACCEPTANCE.md`](P24-UI-UX-ACCEPTANCE.md). P24 replaces ambiguous
+connect/disconnect row buttons with a publication toggle and removes transport
+implementation details from the connected user surface.
+
 ## Implemented contract
 
 The Devices page presents publication as one state-dependent action: a

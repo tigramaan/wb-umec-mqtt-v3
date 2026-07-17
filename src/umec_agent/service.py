@@ -19,6 +19,7 @@ except ImportError as exc:  # pragma: no cover - startup guard
     raise SystemExit("python3-paho-mqtt is required") from exc
 
 from .commands import CommandError, P2dAction, PlatformResponse, parse_platform_payload
+from .controller_identity import read_controller_display_name
 from .config import DEFAULT_CONFIG_PATH, DEFAULT_SECRET_PATH, AgentConfig, load_config, validate_mtls_file
 from .provisioning import ProvisioningCoordinator
 from .provisioning_client import ProvisioningClient
@@ -92,6 +93,7 @@ class UmecAgentService:
         secret_path: Path = DEFAULT_SECRET_PATH,
     ) -> None:
         self.config = config
+        self.controller_display_name = read_controller_display_name()
         self.config_path = config_path
         self.secret_path = secret_path
         self.snapshot = WirenBoardSnapshot(
@@ -533,6 +535,7 @@ class UmecAgentService:
                 self.snapshot,
                 message_id=message_id,
                 ack_enabled=ack_enabled,
+                controller_display_name=self.controller_display_name,
             )
         if not self._publish_d2p(message, kind="inventory"):
             return False
