@@ -296,8 +296,10 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert f"Version: {_project_version()}" in control_text
     assert "python3-paho-mqtt (>= 1.5.1-1)" in control_text
     assert "python3-cryptography" in control_text
-    assert "wb-mqtt-homeui (= 2.238.4)" in control_text
-    assert "wb-homeui-backend" not in control_text
+    dependencies = re.search(r"^Depends: (.+)$", control_text, re.MULTILINE).group(1).split(", ")
+    assert [dependency for dependency in dependencies if dependency.startswith("wb-")] == [
+        "wb-mqtt-homeui (= 2.238.4)"
+    ]
     assert "python3-paho-mqtt (>= 1.6)" not in control_text
     assert "python3-paho-mqtt (>= 2.0)" not in control_text
     postinst_text = _control_member_text(members["control.tar.gz"], "postinst")
@@ -437,7 +439,6 @@ def test_debian_package_apt_dependency_resolution(tmp_path):
     fixtures = Path(__file__).parent / "fixtures/apt"
 
     compatible = _simulate_apt_install(deb, fixtures / "compatible.Packages", tmp_path / "compatible")
-    assert compatible.returncode == 0, compatible.stderr
     assert compatible.returncode == 0, compatible.stderr
 
     old = _simulate_apt_install(deb, fixtures / "old-homeui.Packages", tmp_path / "old")
