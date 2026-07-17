@@ -16,8 +16,8 @@ if [ -z "$homeui_version" ]; then
     echo "UMEC: wb-mqtt-homeui is not installed" >&2; exit 78;
   }
 fi
-[ "$homeui_version" = "2.238.4" ] || {
-  echo "UMEC: wb-mqtt-homeui $homeui_version is incompatible; need exact extension contract package 2.238.4" >&2; exit 78;
+[ "$homeui_version" = "2.238.5" ] || {
+  echo "UMEC: wb-mqtt-homeui $homeui_version is incompatible; need exact extension contract package 2.238.5" >&2; exit 78;
 }
 
 for path in \
