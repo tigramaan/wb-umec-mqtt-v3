@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import hashlib
-import json
 import gzip
 import io
 import os
@@ -31,9 +29,6 @@ def version() -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build Debian package without dpkg")
     parser.add_argument("--output-dir", default=str(ROOT / "dist"))
-    parser.add_argument("--manifest", help="write reproducibility/provenance JSON (defaults next to the package)")
-    parser.add_argument("--source-revision", help="revision of an exported tracked-source checkout")
-    parser.add_argument("--source-clean", action="store_true", help="assert the input is an export of that revision")
     args = parser.parse_args()
 
     out_dir = Path(args.output_dir)
@@ -52,10 +47,7 @@ def main() -> None:
         data_tar = _tar_gz(data_root, ".")
         _write_deb(package_path, control_tar, data_tar)
 
-    manifest_path = Path(args.manifest) if args.manifest else out_dir / f"{PACKAGE}_{version()}_all.build-manifest.json"
-    _write_manifest(manifest_path, package_path, args.source_revision, args.source_clean)
     print(package_path)
-    print(manifest_path)
 
 
 def _stage_data(data_root: Path) -> None:
@@ -169,46 +161,6 @@ def _write_ar_member(fh, name: str, data: bytes) -> None:
     fh.write(data)
     if len(data) % 2:
         fh.write(b"\n")
-
-
-def _write_manifest(path: Path, package_path: Path, exported_revision: str | None = None, exported_clean: bool = False) -> None:
-    """Record immutable source metadata and hashes without source contents."""
-    revision = exported_revision or _git("rev-parse", "HEAD")
-    if exported_clean and not exported_revision:
-        raise RuntimeError("--source-clean requires --source-revision")
-    tracked = _tracked_files(exported=bool(exported_revision))
-    inputs = {}
-    prefixes = ("packaging/debian/", "packaging/root/", "src/umec_agent/")
-    for relative in sorted(name for name in tracked if name == "pyproject.toml" or name.startswith(prefixes)):
-        source_path = ROOT / relative
-        if source_path.is_file():
-            inputs[relative] = _sha256(source_path)
-    clean = exported_clean or (not exported_revision and _git("status", "--porcelain", "--untracked-files=all") == "")
-    manifest = {"schema_version": 1, "package": PACKAGE, "version": version(), "architecture": "all", "source_date_epoch": SOURCE_DATE_EPOCH, "source": {"revision": revision, "tag": None if exported_revision else _git("describe", "--tags", "--exact-match"), "clean": clean, "provenance": "git-archive" if exported_revision else "git-index"}, "artifact": {"filename": package_path.name, "sha256": _sha256(package_path), "size": package_path.stat().st_size}, "inputs_sha256": inputs}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-def _git(*args: str) -> str | None:
-    import subprocess
-    result = subprocess.run(["git", *args], cwd=ROOT, check=False, text=True, capture_output=True)
-    return result.stdout.strip() if result.returncode == 0 else None
-
-def _tracked_files(exported: bool) -> set[str]:
-    if exported:
-        # The caller proves this tree came from `git archive <revision>`; every
-        # regular file in such a checkout is tracked at that exact revision.
-        return {
-            path.relative_to(ROOT).as_posix()
-            for prefix in ("packaging/debian", "packaging/root", "src/umec_agent")
-            for path in (ROOT / prefix).rglob("*") if path.is_file()
-        } | {"pyproject.toml"}
-    output = _git("ls-files")
-    if output is None:
-        raise RuntimeError("build manifest requires git metadata or an explicit exported revision")
-    return set(output.splitlines())
-
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 if __name__ == "__main__":

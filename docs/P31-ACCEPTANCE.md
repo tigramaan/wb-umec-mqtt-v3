@@ -1,6 +1,6 @@
-# P31 acceptance evidence
+# P35 acceptance evidence
 
-Release `0.5.19` preserves the P24 simplified main UI, channel threshold and
+Release `0.5.20` preserves the P24 simplified main UI, channel threshold and
 heartbeat policy, `DeviceInfo.displayName`, and the exact
 `wb-mqtt-homeui (= 2.238.4)` dependency. The extension has no diagnostics,
 technical connection fields, bearer UI, or public/legacy `:8088` route.
@@ -15,11 +15,13 @@ busy states correctly list only `admin` as applicable. Loading and error frames
 are captured while those states are actually present in the DOM. `REPORT.json`
 contains the expected state and measured assertions for every screenshot.
 
-The release package is built twice from separate `git archive` exports of the
-release commit with a fixed `SOURCE_DATE_EPOCH`. The manifest hashes only files
-from that tracked export and records `clean: true` only with the explicit export
-revision proof. A regression test injects ignored `__pycache__`/`.pyc` data and
-proves that neither the package bytes nor `inputs_sha256` changes.
+`tools/release.py` resolves a commit itself, builds twice from independent
+`git archive` exports with the commit timestamp as `SOURCE_DATE_EPOCH`, and
+checks every exported blob and tracked input against `git ls-tree` and
+`git show`. It compares both package and wrapper-created manifest bytes before
+atomically publishing the package, manifest and `SHA256SUMS`. Caller provenance
+assertions are not accepted. Regression tests cover worktree junk exclusion and
+fail-closed extra, tampered and revision-mismatched exports.
 
 Physical install, service/socket checks, Administrator and Operator checks in
 the stock HomeUI shell, and platform-side MQTT/publication observation remain

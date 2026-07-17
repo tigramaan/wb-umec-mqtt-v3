@@ -79,23 +79,19 @@ def _built_deb(out: Path) -> Path:
     return out / f"wb-umec-mqtt-v3-agent_{_project_version()}_all.deb"
 
 
-def test_ignored_bytecode_does_not_change_artifact_or_manifest_inputs(tmp_path):
+def test_ignored_bytecode_does_not_change_artifact(tmp_path):
     first = tmp_path / "first"
     second = tmp_path / "second"
     deb1 = _built_deb(first)
-    manifest1 = json.loads(next(first.glob("*.build-manifest.json")).read_text())
     cache = Path("src/umec_agent/__pycache__")
     cache.mkdir(exist_ok=True)
     injected = cache / "injected.cpython-999.pyc"
     injected.write_bytes(b"local-bytecode-must-never-be-an-input")
     try:
         deb2 = _built_deb(second)
-        manifest2 = json.loads(next(second.glob("*.build-manifest.json")).read_text())
     finally:
         injected.unlink()
     assert deb1.read_bytes() == deb2.read_bytes()
-    assert manifest1["inputs_sha256"] == manifest2["inputs_sha256"]
-    assert not any("__pycache__" in name or name.endswith(".pyc") for name in manifest2["inputs_sha256"])
 
 
 def _write_maintainer_command_stub(bin_dir: Path, name: str) -> None:
