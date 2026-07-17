@@ -74,6 +74,8 @@ const messages = {
     disconnecting: "Disconnecting...",
     publishDevice: "Publish",
     threshold: "Threshold",
+    thresholdError: "Enter a finite number greater than or equal to 0",
+    heartbeatError: "Enter a whole number from 1 to 86400",
     type: "Type",
     valueAvailable: "Current value available",
     writeFailure: "Write failure",
@@ -169,6 +171,8 @@ const messages = {
     disconnecting: "Отключение...",
     publishDevice: "Публиковать",
     threshold: "Порог",
+    thresholdError: "Введите конечное число не меньше 0",
+    heartbeatError: "Введите целое число от 1 до 86400",
     type: "Тип",
     valueAvailable: "Текущее значение получено",
     writeFailure: "Ошибка записи",
@@ -305,7 +309,10 @@ function mount(root, context) {
 
   const saveControls = async () => {
     if (!isAdmin || !state.selectedDevice) return;
-    readControlForm(root, state.controls);
+    if (!readControlForm(root, state.controls, t)) {
+      render();
+      return;
+    }
     state.saving = true;
     state.messageKey = "";
     render();
@@ -423,6 +430,7 @@ function mount(root, context) {
       return `
         <section class="umec-section umec-wizard-shell">
           <div class="umec-heading"><h2>UMEC MQTT v3</h2>${languageControl()}</div>${tabs()}
+          ${connectionSummary(state, t)}
           <div class="umec-wizard-intro"><h3>${escapeHtml(t("wizardTitle"))}</h3><p>${escapeHtml(t("wizardIntro"))}</p></div>
         </section>
         ${provisioningPanel}
@@ -695,13 +703,38 @@ function platformOriginValue(config) {
 }
 
 function readControlForm(root, controls) {
+  let valid = true;
   const byId = new Map(controls.map((control) => [control.id, control]));
   for (const row of root.querySelectorAll("[data-control-row]")) {
     const control = byId.get(row.dataset.controlRow);
     if (!control) continue;
     const selected = row.querySelector("[data-control-selected]");
     if (selected) control.selected = selected.checked;
+    control.validation = {};
+    const heartbeat = row.querySelector("[data-heartbeat]");
+    if (heartbeat) {
+      control.heartbeatSec = heartbeat.value;
+      const value = Number(heartbeat.value);
+      if (heartbeat.value.trim() === "" || !Number.isInteger(value) || value < 1 || value > 86400) {
+        control.validation.heartbeat = "heartbeatError";
+        valid = false;
+      } else {
+        control.heartbeatSec = value;
+      }
+    }
+    const threshold = row.querySelector("[data-threshold]");
+    if (threshold) {
+      control.threshold = threshold.value;
+      const value = Number(threshold.value);
+      if (threshold.value.trim() === "" || !Number.isFinite(value) || value < 0) {
+        control.validation.threshold = "thresholdError";
+        valid = false;
+      } else {
+        control.threshold = value;
+      }
+    }
   }
+  return valid;
 }
 
 function field(label, value) {
@@ -724,12 +757,18 @@ function deviceRow(item, t, enabled, saving) {
 
 function controlRow(control, t, enabled, saving, deviceOnline) {
   const disabled = !enabled || saving;
+  const policyDisabled = disabled || !control.selected;
   const errors = Array.isArray(control.errors) ? control.errors : [];
   const availability = errors.length ? errors.map((code) => translatedError(code, t)).join(", ") : (!deviceOnline ? t("offline") : (control.hasValue ? t("valueAvailable") : t("noValue")));
+  const validation = control.validation || {};
+  const threshold = control.kind !== "command" && control.valueType === "number" ? `<label class="umec-policy-field"><span>${escapeHtml(t("threshold"))}</span><input data-threshold type="number" min="0" step="any" value="${escapeHtml(control.threshold)}" ${policyDisabled ? "disabled" : ""} aria-invalid="${validation.threshold ? "true" : "false"}">${validation.threshold ? `<small class="umec-error" role="alert">${escapeHtml(t(validation.threshold))}</small>` : ""}</label>` : "";
+  const heartbeat = control.kind !== "command" ? `<label class="umec-policy-field"><span>${escapeHtml(t("heartbeat"))}</span><input data-heartbeat type="number" min="1" max="86400" step="1" value="${escapeHtml(control.heartbeatSec)}" ${policyDisabled ? "disabled" : ""} aria-invalid="${validation.heartbeat ? "true" : "false"}">${validation.heartbeat ? `<small class="umec-error" role="alert">${escapeHtml(t(validation.heartbeat))}</small>` : ""}</label>` : "";
   return `<div class="umec-row umec-control-row" role="row" data-control-row="${escapeHtml(control.id)}">
     <label class="umec-publish-check"><span class="umec-mobile-label">${escapeHtml(t("publish"))}</span><input data-control-selected type="checkbox" ${control.selected ? "checked" : ""} ${disabled ? "disabled" : ""}></label>
     <span><b>${escapeHtml(control.name)}</b><small>${escapeHtml(t(control.kind))}</small></span>
     <span class="${errors.length ? "umec-error" : ""}">${escapeHtml(availability)}</span>
+    ${threshold}
+    ${heartbeat}
   </div>`;
 }
 
@@ -766,10 +805,10 @@ const styles = `
 .umec-tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}.umec-tabs .umec-tab-active{font-weight:600}.umec-wizard-intro,.umec-help-panel{max-width:78ch}.umec-wizard-intro p,.umec-help-panel p{line-height:1.55}.umec-wizard-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 14px;padding:0;list-style:none}.umec-wizard-steps li{border:1px solid var(--border-color,#d7dde5);border-radius:8px;padding:10px;background:var(--input-bg,#fff)}.umec-wizard-form{display:flex;flex-direction:column;align-items:flex-start;gap:12px;max-width:760px}.umec-wizard-form label{display:flex;flex-direction:column;gap:6px;width:100%;min-width:0}.umec-wizard-form small{color:var(--text-muted,#667085)}.umec-activation-code{display:inline-flex;align-items:center;gap:10px;margin:8px 12px 8px 0}.umec-activation-code b{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:24px}.umec-help-panel h3{margin-top:20px}.umec-help-panel aside{margin-top:20px;padding:12px;border-left:4px solid #b45309;background:#fffbeb;color:#713f12}
 .umec-connection-summary{display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:6px 12px;margin-bottom:8px}.umec-connection-summary>span{color:var(--text-muted,#667085)}.umec-connection-summary strong{font-size:18px}.umec-status-reason{grid-column:1/-1;margin:0;color:var(--error-color,#b42318)}.umec-publication-summary{display:flex;gap:8px 18px;flex-wrap:wrap;align-items:center}.umec-publication-summary strong{font-size:16px}.umec-connection-action{display:flex;justify-content:flex-end}.umec-disconnect-action{padding:0 2px}
 .umec-page input,.umec-page select{min-height:44px;max-width:100%;border:1px solid var(--border-color,#cbd5e1);border-radius:6px;padding:8px 10px;background:var(--input-bg,#fff);color:inherit;font:inherit}.umec-page button:disabled,.umec-page input:disabled{cursor:not-allowed;opacity:.55}.umec-page button:focus-visible,.umec-page input:focus-visible,.umec-page select:focus-visible,.umec-button:focus-visible{outline:3px solid var(--focus-color,var(--primary-color,#2768b2));outline-offset:2px}.umec-toolbar{display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap}.umec-toolbar input{flex:1 1 220px}.umec-control-toolbar button{flex:none}
-.umec-table{display:flex;flex-direction:column;border-top:1px solid var(--border-color,#d7dde5);min-width:0}.umec-row{display:grid;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--border-color,#d7dde5);min-width:0}.umec-device-row{grid-template-columns:minmax(150px,1.35fr) minmax(100px,.8fr) minmax(100px,.8fr) minmax(145px,.85fr) minmax(160px,auto)}.umec-control-row{grid-template-columns:minmax(110px,.45fr) minmax(180px,1.4fr) minmax(140px,1fr)}.umec-row>span{min-width:0;overflow-wrap:anywhere}.umec-head{font-weight:600;color:var(--text-muted,#667085)}.umec-device-name small,.umec-control-row small{display:block;margin-top:3px;color:var(--text-muted,#667085)}
+.umec-table{display:flex;flex-direction:column;border-top:1px solid var(--border-color,#d7dde5);min-width:0}.umec-row{display:grid;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--border-color,#d7dde5);min-width:0}.umec-device-row{grid-template-columns:minmax(150px,1.35fr) minmax(100px,.8fr) minmax(100px,.8fr) minmax(145px,.85fr) minmax(160px,auto)}.umec-control-row{grid-template-columns:minmax(90px,.4fr) minmax(150px,1.2fr) minmax(130px,1fr) minmax(120px,.8fr) minmax(160px,1fr)}.umec-row>span{min-width:0;overflow-wrap:anywhere}.umec-head{font-weight:600;color:var(--text-muted,#667085)}.umec-device-name small,.umec-control-row small{display:block;margin-top:3px;color:var(--text-muted,#667085)}.umec-policy-field{display:flex;flex-direction:column;gap:5px;min-width:0}.umec-policy-field>span{font-size:12px;color:var(--text-muted,#667085)}.umec-policy-field input{width:100%}.umec-policy-field small{overflow-wrap:anywhere}
 .umec-switch{display:flex;align-items:center;gap:9px;min-height:44px;cursor:pointer}.umec-switch input{appearance:none;width:42px;height:24px;min-height:24px;flex:none;border:1px solid var(--border-color,#98a2b3);border-radius:999px;background:#98a2b3;padding:2px;transition:background-color .15s}.umec-switch input:before{content:"";display:block;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .15s}.umec-switch input:checked{background:var(--primary-color,#2768b2);border-color:var(--primary-color,#2768b2)}.umec-switch input:checked:before{transform:translateX(18px)}.umec-switch input:disabled{cursor:not-allowed}.umec-publish-check{display:flex;align-items:center;gap:8px}.umec-publish-check input{width:22px;min-height:22px}.umec-error{color:var(--error-color,#b42318)}.umec-mobile-label{display:none}.umec-actions{display:flex;justify-content:flex-end;margin-top:14px}.umec-message,.umec-readonly,.umec-empty{margin:0;padding:8px 0}.umec-message{padding:8px 16px}.umec-readonly{color:var(--text-muted,#667085)}
 .umec-visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-@media(max-width:900px){.umec-device-row{grid-template-columns:minmax(150px,1.2fr) minmax(100px,.8fr) minmax(130px,.8fr)}.umec-device-row>*:nth-child(4){grid-column:1/2}.umec-device-row>*:nth-child(5){grid-column:2/4;justify-self:start}.umec-head.umec-device-row{display:none}.umec-mobile-label{display:block}}
+@media(max-width:900px){.umec-device-row{grid-template-columns:minmax(150px,1.2fr) minmax(100px,.8fr) minmax(130px,.8fr)}.umec-device-row>*:nth-child(4){grid-column:1/2}.umec-device-row>*:nth-child(5){grid-column:2/4;justify-self:start}.umec-head.umec-device-row{display:none}.umec-control-row{grid-template-columns:1fr 1fr}.umec-control-row>*:nth-child(n){grid-column:auto}.umec-head.umec-control-row{display:none}.umec-mobile-label{display:block}}
 @media(max-width:760px){.umec-wizard-steps{grid-template-columns:1fr}.umec-device-row,.umec-control-row{grid-template-columns:1fr}.umec-device-row>*:nth-child(n),.umec-control-row>*:nth-child(n){grid-column:1}.umec-head{display:none}.umec-page{padding:8px}.umec-section{padding:12px}.umec-heading{align-items:flex-start}.umec-language>span{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.umec-control-toolbar button{flex:1 1 auto}.umec-device-row>button{width:100%;white-space:normal;text-align:center}.umec-connection-action{justify-content:stretch}.umec-disconnect-action,.umec-disconnect-action button{width:100%}}
 @media(max-width:520px){.umec-heading{flex-direction:column-reverse}.umec-heading>div{max-width:100%}.umec-toolbar>*{width:100%}.umec-actions button{width:100%}.umec-tabs button{flex:1 1 100%;white-space:normal}.umec-publication-summary{flex-direction:column;align-items:flex-start}}
 `;

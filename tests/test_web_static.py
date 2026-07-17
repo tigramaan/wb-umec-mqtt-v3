@@ -153,8 +153,10 @@ def test_control_selector_has_large_device_ux_role_guards_and_responsive_inputs(
         "umec-error",
     ):
         assert marker in js
-    assert 'data-threshold' not in js
-    assert 'data-heartbeat' not in js
+    assert 'data-threshold' in js
+    assert 'data-heartbeat' in js
+    assert 'min="1" max="86400" step="1"' in js
+    assert 'min="0" step="any"' in js
     assert "if (!isAdmin" in js
     assert "operatorReadOnly" in js
     assert "requestFailed" in js
