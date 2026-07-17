@@ -17,4 +17,4 @@ def test_homeui_behavior_in_real_chromium_dom():
         timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "7 passed" in result.stdout
+    assert "10 passed" in result.stdout

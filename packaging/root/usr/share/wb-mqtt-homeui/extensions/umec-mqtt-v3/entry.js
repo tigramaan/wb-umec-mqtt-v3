@@ -70,6 +70,8 @@ const messages = {
     devicesAndChannels: "Devices and channels",
     configureChannels: "Configure channels",
     disconnectPlatform: "Disconnect from platform",
+    cancel: "Cancel",
+    disconnectDialogTitle: "Disconnect controller?",
     disconnectConfirm: "Disconnect this controller from the platform? You will need to activate it again to resume publication.",
     disconnecting: "Disconnecting...",
     publishDevice: "Publish",
@@ -167,6 +169,8 @@ const messages = {
     devicesAndChannels: "Устройства и каналы",
     configureChannels: "Настроить каналы",
     disconnectPlatform: "Отключить от платформы",
+    cancel: "Отменить",
+    disconnectDialogTitle: "Отключить контроллер?",
     disconnectConfirm: "Отключить этот контроллер от платформы? Чтобы возобновить публикацию, потребуется повторная активация.",
     disconnecting: "Отключение...",
     publishDevice: "Публиковать",
@@ -233,6 +237,8 @@ function mount(root, context) {
     language: initialLanguage,
     provisioning: null,
     provisioningUnavailable: false,
+    disconnectDialogOpen: false,
+    disconnectError: false,
     activeTab: "main",
     provisioningPollTimer: null
   };
@@ -395,10 +401,69 @@ function mount(root, context) {
     if (!state.status || !state.config) return;
     const page = root.querySelector(".umec-page");
     page.innerHTML = state.selectedDevice ? renderControlView() : (state.activeTab === "help" ? renderHelpView() : renderDeviceView());
+    if (state.disconnectDialogOpen) page.insertAdjacentHTML("beforeend", disconnectDialog());
     bindCommonHandlers();
     if (state.selectedDevice) bindControlHandlers();
     else if (state.activeTab === "main") bindDeviceHandlers();
+    bindDisconnectDialog();
     scheduleProvisioningPoll();
+  };
+
+  const disconnectDialog = () => `<div class="umec-dialog-backdrop" data-disconnect-backdrop>
+    <section class="umec-dialog" role="dialog" aria-modal="true" aria-labelledby="umec-disconnect-title" aria-describedby="umec-disconnect-description">
+      <h3 id="umec-disconnect-title">${escapeHtml(t("disconnectDialogTitle"))}</h3>
+      <p id="umec-disconnect-description">${escapeHtml(t("disconnectConfirm"))}</p>
+      ${state.disconnectError ? `<p class="umec-error" role="alert">${escapeHtml(t("requestFailed"))}</p>` : ""}
+      <div class="umec-dialog-actions">
+        <button type="button" class="umec-secondary" data-disconnect-cancel ${state.saving ? "disabled" : ""}>${escapeHtml(t("cancel"))}</button>
+        <button type="button" class="umec-danger" data-disconnect-confirm ${state.saving ? "disabled" : ""} aria-busy="${state.saving ? "true" : "false"}">${escapeHtml(t(state.saving ? "disconnecting" : "disconnect"))}</button>
+      </div>
+    </section>
+  </div>`;
+
+  const closeDisconnectDialog = () => {
+    if (state.saving) return;
+    state.disconnectDialogOpen = false;
+    state.disconnectError = false;
+    render();
+    root.querySelector("[data-reset-provisioning]")?.focus();
+  };
+
+  const confirmDisconnect = async () => {
+    if (state.saving) return;
+    state.disconnectError = false;
+    state.messageKey = "";
+    state.saving = true;
+    render();
+    try {
+      state.provisioning = await context.api.post("/provisioning-reset", {});
+      state.provisioningUnavailable = false;
+      state.disconnectDialogOpen = false;
+      state.saving = false;
+      await load();
+    } catch (_error) {
+      state.disconnectError = true;
+      state.saving = false;
+      render();
+    }
+  };
+
+  const bindDisconnectDialog = () => {
+    if (!state.disconnectDialogOpen) return;
+    const dialog = root.querySelector("[role=dialog]");
+    root.querySelector("[data-disconnect-cancel]")?.addEventListener("click", closeDisconnectDialog);
+    root.querySelector("[data-disconnect-confirm]")?.addEventListener("click", confirmDisconnect);
+    dialog?.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !state.saving) { event.preventDefault(); closeDisconnectDialog(); }
+      if (event.key === "Tab") {
+        const controls = [...dialog.querySelectorAll("button:not(:disabled)")];
+        if (!controls.length) { event.preventDefault(); return; }
+        const first = controls[0], last = controls[controls.length - 1];
+        if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      }
+    });
+    (root.querySelector("[data-disconnect-cancel]") || dialog)?.focus();
   };
 
   const languageControl = () => `<div class="umec-language" role="group" aria-label="${escapeHtml(t("language"))}">
@@ -538,20 +603,10 @@ function mount(root, context) {
     }
     const provisioningReset = root.querySelector("[data-reset-provisioning]");
     if (provisioningReset) {
-      provisioningReset.addEventListener("click", async () => {
-        if (!window.confirm(t("disconnectConfirm"))) return;
-        state.messageKey = "";
-        state.saving = true;
+      provisioningReset.addEventListener("click", () => {
+        state.disconnectError = false;
+        state.disconnectDialogOpen = true;
         render();
-        try {
-          state.provisioning = await context.api.post("/provisioning-reset", {});
-          state.provisioningUnavailable = false;
-          await load();
-        } catch (_error) {
-          state.messageKey = "requestFailed";
-          state.saving = false;
-          render();
-        }
       });
     }
     const searchInput = root.querySelector("[name=search]");
@@ -800,6 +855,7 @@ const styles = `
 .umec-section h2,.umec-section h3{margin:0 0 14px;font-size:20px;line-height:1.25;font-weight:600}.umec-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px;min-width:0}.umec-heading h2{margin:10px 0 0;overflow-wrap:anywhere}
 .umec-language{display:inline-flex;align-items:center;flex:none}.umec-language>span{margin-right:8px;font-size:12px;color:var(--text-muted,#667085)}
 .umec-page button,.umec-button{cursor:pointer;min-height:44px;border:1px solid var(--primary-color,var(--wb-primary-color,#2768b2));border-radius:6px;background:var(--primary-color,var(--wb-primary-color,#2768b2));color:#fff;padding:9px 14px;line-height:1.25;text-decoration:none;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;font:inherit;font-weight:500}.umec-page button.umec-secondary{background:transparent;color:var(--primary-color,var(--wb-primary-color,#2768b2))}.umec-page button.umec-danger-secondary{background:transparent;border-color:var(--error-color,#b42318);color:var(--error-color,#b42318)}
+.umec-page button.umec-danger{background:var(--error-color,#b42318);border-color:var(--error-color,#b42318);color:#fff}.umec-dialog-backdrop{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(15,23,42,.56)}.umec-dialog{width:min(100%,520px);max-height:calc(100vh - 32px);overflow:auto;border-radius:10px;padding:20px;background:var(--card-bg,var(--wb-card-bg,#fff));box-shadow:0 20px 45px rgba(0,0,0,.28)}.umec-dialog h3{margin:0 0 12px;font-size:20px}.umec-dialog p{margin:0 0 16px}.umec-dialog-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
 .umec-language button{min-height:36px;border-radius:0;background:transparent;color:inherit;padding:5px 10px}.umec-language button:nth-of-type(1){border-radius:6px 0 0 6px}.umec-language button:nth-of-type(2){margin-left:-1px;border-radius:0 6px 6px 0}.umec-language button.umec-language-active{position:relative;background:var(--primary-color,var(--wb-primary-color,#2768b2));color:#fff}
 .umec-grid,.umec-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}.umec-field,.umec-form-grid label{display:flex;flex-direction:column;gap:6px;min-width:0}.umec-field span,.umec-form-grid span,.umec-mobile-label{font-size:12px;color:var(--text-muted,#667085)}.umec-field b{font-size:14px;overflow-wrap:anywhere}
 .umec-tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}.umec-tabs .umec-tab-active{font-weight:600}.umec-wizard-intro,.umec-help-panel{max-width:78ch}.umec-wizard-intro p,.umec-help-panel p{line-height:1.55}.umec-wizard-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 14px;padding:0;list-style:none}.umec-wizard-steps li{border:1px solid var(--border-color,#d7dde5);border-radius:8px;padding:10px;background:var(--input-bg,#fff)}.umec-wizard-form{display:flex;flex-direction:column;align-items:flex-start;gap:12px;max-width:760px}.umec-wizard-form label{display:flex;flex-direction:column;gap:6px;width:100%;min-width:0}.umec-wizard-form small{color:var(--text-muted,#667085)}.umec-activation-code{display:inline-flex;align-items:center;gap:10px;margin:8px 12px 8px 0}.umec-activation-code b{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:24px}.umec-help-panel h3{margin-top:20px}.umec-help-panel aside{margin-top:20px;padding:12px;border-left:4px solid #b45309;background:#fffbeb;color:#713f12}

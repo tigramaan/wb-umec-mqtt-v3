@@ -188,6 +188,9 @@ def test_p24_connected_surface_has_only_user_decisions_and_accessible_layout_con
         "aria-busy",
     ):
         assert required in js
+    assert "window.confirm" not in js
+    assert 'role="dialog"' in js
+    assert 'aria-modal="true"' in js
 
 
 def test_p24_connection_state_matrix_is_exclusive():
