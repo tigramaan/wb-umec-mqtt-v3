@@ -27,7 +27,7 @@ v3.
 3. Установить единственный пакет агента:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.5.9_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.6.0_all.deb
 ```
 
 4. Открыть `Интеграции → UMEC MQTT v3`, ввести только HTTPS-адрес платформы,
@@ -107,9 +107,11 @@ OpenRemote Manager. После подтверждения provisioned root Hub a
 передает один connection profile: host, secure transport/port/path, tenant,
 выданный v3 logical device ID, MQTT login и secret.
 
-Локальный Reset удаляет только identity и незавершенное состояние контроллера.
-Он не означает отзыв сертификата на сервере; отзыв выполняется администратором
-платформы отдельно.
+Отключение из HomeUI сначала отправляет подписанный активным сертификатом
+идемпотентный запрос отзыва. Локальные identity и MQTT profile удаляются только
+после durable acceptance платформой. Незавершенная операция восстанавливается
+после перезагрузки. Обычное удаление пакета использует тот же fail-closed flow;
+локальный break-glass purge требует `WB_UMEC_FORCE_LOCAL_PURGE=1`.
 
 На контроллере данные сверяются с локальным состоянием:
 

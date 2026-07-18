@@ -1,11 +1,11 @@
 # P0: Self-service provisioning
 
-## Gap
+## Status
 
-Release 0.3.4 requires an authorized platform administrator to provision a
-controller and securely deliver its connection profile. Activation by a
-one-time code or QR and automatic platform credential issuance are not
-implemented. HomeUI must not imply otherwise.
+Delivered by the server-authoritative Device Authorization flow and controller
+release 0.6. The controller accepts only the platform HTTPS origin, opens a
+short-lived user-code flow, receives a per-device MQTT profile directly from
+the platform, and never exposes MQTT credentials to browser code.
 
 ## Required outcome
 
@@ -24,9 +24,8 @@ Implement one auditable activation flow that:
 7. never returns, renders, stores or logs MQTT secrets in browser code, HomeUI
    payloads, screenshots or client-side storage.
 
-Acceptance must include one-time/replay behavior, cross-tenant denial,
+Acceptance includes one-time/replay behavior, cross-tenant denial,
 per-device ACL isolation, root asset idempotency, audit/revocation, recovery and
-secret-redaction tests. Until this P0 is delivered, provisioning remains the
-authorized administrator-run flow documented by
-`/opt/repos/iot/docs/wirenboard-wifi-publisher-runbook.md` and
-`npm run materialize:device-identities`.
+secret-redaction tests. Durable controller disconnect and package removal use
+the same certificate-authenticated server revocation saga; see
+`DEVICE-FLOW-SPEC.md`.

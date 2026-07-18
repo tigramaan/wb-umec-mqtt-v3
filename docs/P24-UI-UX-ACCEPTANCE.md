@@ -18,6 +18,8 @@ deployment or changes to the platform repository.
 
 ## Live validation gate
 
-The local extension harness loads the production `entry.js` and provides deterministic behavioral and visual DOM evidence. Final installed-HomeUI screenshots and network,
-console, focus, and overflow checks inside the real WB HomeUI are mandatory after
-an explicitly authorized deployment. They are not part of this packet.
+The local extension harness loads the production `entry.js` and provides
+deterministic behavioral and visual DOM evidence. Final installed-HomeUI
+screenshots and network, console, focus, and overflow checks inside the real WB
+HomeUI are mandatory after an explicitly authorized deployment. They are not
+part of this packet.

@@ -39,6 +39,19 @@ class ProvisioningFlow:
         self.calls.append(("mark_connected", None))
 
 
+class SelfRevocation:
+    def __init__(self):
+        self.calls = []
+
+    def disconnect(self, cleanup):
+        self.calls.append("disconnect")
+        return cleanup()
+
+    def discard_revoked_identity(self, cleanup):
+        self.calls.append("discard")
+        return cleanup()
+
+
 def config(*, provisioned=False, root=None):
     cert = str(root / "active" / "certificate.pem") if root else None
     key = str(root / "active" / "private-key.pem") if root else None
@@ -82,10 +95,11 @@ def identity():
     )
 
 
-def lifecycle(tmp_path, flow, current, *, updated=None, stopped=None, connected=False):
-    return DeviceLifecycle(
+def lifecycle(tmp_path, flow, current, *, updated=None, stopped=None, connected=False, self_revocation=None):
+    use_case = DeviceLifecycle(
         provisioning=flow,
         store=ProvisioningStore(tmp_path / "provisioning"),
+        self_revocation=self_revocation or SelfRevocation(),
         config_provider=lambda: current[0],
         config_path=tmp_path / "config.json",
         secret_path=tmp_path / "secret.json",
@@ -93,6 +107,7 @@ def lifecycle(tmp_path, flow, current, *, updated=None, stopped=None, connected=
         config_updated=(updated or (lambda value: current.__setitem__(0, value))),
         restart_requested=(stopped or (lambda: None)),
     )
+    return use_case
 
 
 def test_start_delegates_and_preserves_response(tmp_path):
@@ -151,6 +166,7 @@ def test_reset_cleans_profile_credentials_and_notifies_runtime(tmp_path):
     use_case = lifecycle(tmp_path, flow, current, updated=on_updated)
 
     assert use_case.reset() == UNCONFIGURED_STATUS
+    assert use_case.self_revocation.calls == ["disconnect"]
     assert flow.calls == [("reset", None)]
     assert len(updated) == 1
     assert updated[0].platform.provisioned is False

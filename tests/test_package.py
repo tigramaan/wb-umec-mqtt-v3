@@ -421,6 +421,18 @@ def test_prerm_remove_stops_service_and_preserves_enable_policy(tmp_path):
     assert commands == ["deb-systemd-invoke <stop> <wb-umec-mqtt-v3-agent.service>"]
 
 
+def test_remove_is_fail_closed_until_server_accepts_identity_revocation():
+    prerm = Path("packaging/debian/prerm").read_text(encoding="utf-8")
+    postrm = Path("packaging/debian/postrm").read_text(encoding="utf-8")
+
+    assert "python3 -m umec_agent.self_revocation" in prerm
+    remove_block = prerm.split("remove)", 1)[1].split(";;", 1)[0]
+    assert remove_block.index("decommission_identity") < remove_block.index("stop_agent")
+    assert "WB_UMEC_FORCE_LOCAL_PURGE" in prerm
+    assert "WB_UMEC_FORCE_LOCAL_PURGE" in postrm
+    assert "Refusing to purge an active UMEC identity" in postrm
+
+
 def test_prerm_upgrade_stops_but_does_not_disable_service(tmp_path):
     result, commands = _run_lifecycle_script(tmp_path, "prerm", "upgrade", "0.5.9")
 

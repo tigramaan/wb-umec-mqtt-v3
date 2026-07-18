@@ -138,10 +138,10 @@ def test_reset_serializes_with_identity_install_and_wins_final_state(tmp_path):
     reset_finished = threading.Event()
 
     class BlockingStore(ProvisioningStore):
-        def install(self, identity, key_pem):
+        def install(self, identity, key_pem, platform_origin):
             install_entered.set()
             assert release_install.wait(2)
-            super().install(identity, key_pem)
+            super().install(identity, key_pem, platform_origin)
 
     store = BlockingStore(tmp_path)
     coordinator = ProvisioningCoordinator(store, Client(), clock=lambda: 0, sleeper=lambda _: None)

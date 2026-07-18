@@ -7,8 +7,8 @@ from typing import Any, Callable, Protocol
 
 from .config import AgentConfig, public_config_payload, secret_config_payload
 from .config_pair_store import write_config_pair
-from .config_store import apply_config_update
 from .provisioning_store import ProvisioningStore
+from .self_revocation import clear_provisioned_profile
 
 
 class DeviceLifecyclePort(Protocol):
@@ -35,6 +35,12 @@ class ProvisioningFlowPort(Protocol):
     def mark_connected(self) -> None: ...
 
 
+class SelfRevocationPort(Protocol):
+    def disconnect(self, cleanup_local: Callable[[], dict[str, Any]]) -> dict[str, Any]: ...
+
+    def discard_revoked_identity(self, cleanup_local: Callable[[], dict[str, Any]]) -> dict[str, Any]: ...
+
+
 class DeviceLifecycle:
     """Application use case for controller provisioning and local identity state."""
 
@@ -43,6 +49,7 @@ class DeviceLifecycle:
         *,
         provisioning: ProvisioningFlowPort,
         store: ProvisioningStore,
+        self_revocation: SelfRevocationPort,
         config_provider: Callable[[], AgentConfig],
         config_path: Path,
         secret_path: Path,
@@ -53,6 +60,7 @@ class DeviceLifecycle:
     ) -> None:
         self.provisioning = provisioning
         self.store = store
+        self.self_revocation = self_revocation
         self.config_provider = config_provider
         self.config_path = config_path
         self.secret_path = secret_path
@@ -84,35 +92,27 @@ class DeviceLifecycle:
         return self.provisioning.start(origin)
 
     def reset(self) -> dict[str, Any]:
-        result = self.provisioning.reset()
+        return self.self_revocation.disconnect(self._cleanup_local_identity)
+
+    def discard_revoked_identity(self) -> dict[str, Any]:
+        return self.self_revocation.discard_revoked_identity(self._cleanup_local_identity)
+
+    def recover_pending_decommission(self) -> bool:
+        if self.store.load_decommission() is None:
+            return False
+        self.self_revocation.disconnect(self._cleanup_local_identity)
+        return True
+
+    def _cleanup_local_identity(self) -> dict[str, Any]:
         with self.config_lock:
-            update = apply_config_update(
-                current=self.config_provider(),
-                payload={
-                    "config": {
-                        "platform": {
-                            "assigned_d2p_topic": None,
-                            "assigned_p2d_topic": None,
-                            "ca_file": None,
-                            "client_cert_file": None,
-                            "client_key_file": None,
-                            "provisioned": False,
-                        }
-                    },
-                    "credentials": {
-                        "platform": {
-                            "remove_username": True,
-                            "remove_password": True,
-                            "remove_client_key_password": True,
-                        }
-                    }
-                },
+            updated = clear_provisioned_profile(
+                self.config_provider(),
                 config_path=self.config_path,
                 secret_path=self.secret_path,
             )
             if self.config_updated is not None:
-                self.config_updated(update.config)
-        return result
+                self.config_updated(updated)
+        return self.provisioning.reset()
 
     def mark_connected(self) -> None:
         self.provisioning.mark_connected()

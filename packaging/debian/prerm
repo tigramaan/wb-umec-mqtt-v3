@@ -11,11 +11,26 @@ stop_agent() {
   fi
 }
 
+decommission_identity() {
+  if [ ! -d /var/lib/wb-umec-mqtt-v3-agent/provisioning/active ]; then
+    return 0
+  fi
+  if [ "${WB_UMEC_FORCE_LOCAL_PURGE:-0}" = "1" ]; then
+    echo "WARNING: forcing local UMEC identity removal without server acceptance" >&2
+    return 0
+  fi
+  python3 -m umec_agent.self_revocation \
+    --config /etc/umec/wb-umec-mqtt-v3-agent.json \
+    --secret /etc/umec/wb-umec-mqtt-v3-agent.secret.json \
+    --store /var/lib/wb-umec-mqtt-v3-agent/provisioning
+}
+
 case "${1:-}" in
   remove)
     # Keep the enable policy across `remove`: dpkg removes the unit itself and
     # postrm reloads systemd, so it cannot run without its package. Retaining
     # policy makes a later reinstall start normally. `purge` clears it.
+    decommission_identity
     stop_agent
     ;;
   upgrade|deconfigure)

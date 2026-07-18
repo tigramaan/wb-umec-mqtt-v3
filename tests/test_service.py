@@ -1302,13 +1302,13 @@ def test_provisioned_identity_auth_rejection_resets_local_identity():
     svc.config = replace(svc.config, platform=replace(svc.config.platform, provisioned=True))
     cleanup_threads = []
     resets = []
-    svc.device_lifecycle.reset = lambda: resets.append("reset") or {"state": "unconfigured"}
+    svc.device_lifecycle.discard_revoked_identity = lambda: resets.append("discard") or {"state": "unconfigured"}
     svc._start_provisioned_identity_cleanup_thread = lambda rc: cleanup_threads.append(rc) or svc._run_provisioned_identity_cleanup(rc)
 
     svc._on_platform_connect(svc.platform_client, None, {}, 5, None)
 
     assert cleanup_threads == [5]
-    assert resets == ["reset"]
+    assert resets == ["discard"]
     assert svc.state.platform_connected is False
     assert svc.state.platform_status == "disconnected"
     assert svc.state.local_identity_cleanup_scheduled is False

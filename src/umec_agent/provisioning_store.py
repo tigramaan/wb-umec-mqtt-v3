@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from .provisioning_contracts import ExchangeIdentity
+from .provisioning_contracts import ExchangeIdentity, normalize_origin
 
 
 @dataclass(frozen=True)
@@ -20,10 +20,20 @@ class PendingGrant:
     browser_session_id: str | None = None
 
 
+@dataclass(frozen=True)
+class PendingDecommission:
+    idempotency_key: str
+    platform_origin: str
+    expected_generation: int
+    state: str
+    operation_id: str | None = None
+
+
 class ProvisioningStore:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.pending_path = root / "pending.json"
+        self.decommission_path = root / "decommission.json"
         self.active = root / "active"
         self.candidate = root / "candidate"
 
@@ -62,14 +72,17 @@ class ProvisioningStore:
         ).sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM).decode("ascii")
         return key_pem, csr
 
-    def install(self, identity: ExchangeIdentity, key_pem: bytes) -> None:
+    def install(self, identity: ExchangeIdentity, key_pem: bytes, platform_origin: str) -> None:
+        if normalize_origin(platform_origin) != platform_origin:
+            raise ValueError("platform_origin_invalid")
         self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
         tmp = Path(tempfile.mkdtemp(prefix=".identity-", dir=self.root))
         try:
             self._write_file(tmp / "private-key.pem", key_pem, 0o600)
             self._write_file(tmp / "certificate.pem", identity.certificate_pem.encode(), 0o600)
             self._write_file(tmp / "ca-certificate.pem", identity.ca_certificate_pem.encode(), 0o600)
-            self._write_file(tmp / "connection.json", json.dumps(asdict(identity), ensure_ascii=False,
+            connection = {**asdict(identity), "platform_origin": platform_origin}
+            self._write_file(tmp / "connection.json", json.dumps(connection, ensure_ascii=False,
                                                                    separators=(",", ":")).encode(), 0o600)
             self._fsync_dir(tmp)
             backup = self.root / ".active.previous"
@@ -94,6 +107,51 @@ class ProvisioningStore:
         self.clear_pending()
         if self.active.exists():
             shutil.rmtree(self.active)
+
+    def save_decommission(self, pending: PendingDecommission) -> None:
+        if not self._valid_decommission(pending):
+            raise ValueError("decommission_journal_invalid")
+        self._atomic_json(
+            self.decommission_path,
+            {key: value for key, value in asdict(pending).items() if value is not None},
+            0o600,
+        )
+
+    def load_decommission(self) -> PendingDecommission | None:
+        try:
+            raw = json.loads(self.decommission_path.read_text(encoding="utf-8"))
+            pending = PendingDecommission(**raw)
+        except FileNotFoundError:
+            return None
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            raise ValueError("decommission_journal_invalid") from exc
+        if not self._valid_decommission(pending):
+            raise ValueError("decommission_journal_invalid")
+        return pending
+
+    def clear_decommission(self) -> None:
+        try:
+            self.decommission_path.unlink()
+            self._fsync_dir(self.root)
+        except FileNotFoundError:
+            pass
+
+    @staticmethod
+    def _valid_decommission(value: PendingDecommission) -> bool:
+        try:
+            valid_origin = normalize_origin(value.platform_origin) == value.platform_origin
+        except (TypeError, ValueError):
+            valid_origin = False
+        return (
+            isinstance(value.idempotency_key, str)
+            and 16 <= len(value.idempotency_key) <= 128
+            and all(char.isalnum() or char in "_.:-" for char in value.idempotency_key)
+            and valid_origin
+            and isinstance(value.expected_generation, int)
+            and value.expected_generation >= 1
+            and value.state in {"requested", "accepted"}
+            and (value.operation_id is None or value.operation_id == value.idempotency_key)
+        )
 
     def _atomic_json(self, path: Path, value: dict[str, Any], mode: int) -> None:
         self.root.mkdir(parents=True, mode=0o700, exist_ok=True)

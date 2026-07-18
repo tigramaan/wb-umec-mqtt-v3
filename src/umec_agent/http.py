@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from .config import AgentConfig, ControlPolicy, ControlPolicyEntry, ModulePolicy, redacted_config
 from .config_store import apply_config_update
 from .device_lifecycle import ConfigLockPort, DeviceLifecyclePort
+from .self_revocation import SelfRevocationError
 
 
 EXTENSION_ID = "umec-mqtt-v3"
@@ -218,6 +219,9 @@ class UmecHomeUiSocketServer:
                             if set(payload) != {"origin"}: raise ValueError("request must contain only origin")
                             result = outer.device_lifecycle.start(payload["origin"])
                         self._send_json(HTTPStatus.ACCEPTED, result, no_store=True)
+                    except SelfRevocationError as exc:
+                        status = HTTPStatus.SERVICE_UNAVAILABLE if exc.retryable else HTTPStatus.CONFLICT
+                        self._send_error(status, exc.code, "Platform did not accept disconnect")
                     except (ValueError, TypeError) as exc:
                         self._send_error(HTTPStatus.BAD_REQUEST, "invalid_platform_url", _safe_message(str(exc)))
                     return

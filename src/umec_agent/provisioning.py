@@ -136,7 +136,7 @@ class ProvisioningCoordinator:
                     self.sleeper(1 << attempt)
                     if not self._is_current(operation_id): return
             access_token = None
-            if not self._install_if_current(operation_id, identity, key): return
+            if not self._install_if_current(operation_id, identity, key, origin): return
         except (ContractError, ProvisioningHttpError, ValueError, OSError) as exc:
             if self._is_current(operation_id):
                 code = getattr(exc, "code", "provisioning_failed")
@@ -172,12 +172,13 @@ class ProvisioningCoordinator:
         operation_id: int,
         identity: ExchangeIdentity,
         key: bytes,
+        platform_origin: str,
     ) -> bool:
         with self._commit_lock:
             with self._lock:
                 if operation_id != self._operation_id:
                     return False
-            self.store.install(identity, key)
+            self.store.install(identity, key, platform_origin)
             self.store.clear_pending()
             with self._lock:
                 self.status.state = "mqtt_connecting"

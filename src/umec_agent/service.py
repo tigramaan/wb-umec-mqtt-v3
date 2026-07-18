@@ -25,6 +25,7 @@ from .device_lifecycle import DeviceLifecycle
 from .provisioning import ProvisioningCoordinator
 from .provisioning_client import ProvisioningClient
 from .provisioning_store import ProvisioningStore
+from .self_revocation import SelfRevocationClient, SelfRevocationCoordinator, SelfRevocationError
 from .http import UmecHomeUiSocketServer
 from .local_wb import SERVICE_DEVICES, WirenBoardSnapshot
 from .protocol import (
@@ -114,24 +115,33 @@ class UmecAgentService:
         self.config_lock = threading.RLock()
         self.provisioning_store = ProvisioningStore(Path("/var/lib/wb-umec-mqtt-v3-agent/provisioning"))
         self.provisioning = ProvisioningCoordinator(self.provisioning_store, ProvisioningClient())
+        self.self_revocation = SelfRevocationCoordinator(self.provisioning_store, SelfRevocationClient())
         self.device_lifecycle = DeviceLifecycle(
             provisioning=self.provisioning,
             store=self.provisioning_store,
+            self_revocation=self.self_revocation,
             config_provider=lambda: self.config,
             config_path=config_path,
             secret_path=secret_path,
             status_provider=self.runtime_status,
-            config_updated=self._lifecycle_config_updated,
+            config_updated=lambda updated: setattr(self, "config", updated),
             restart_requested=self.stop,
             config_lock=self.config_lock,
         )
         self.provisioning.installed = self.device_lifecycle.activate_installed_identity
+        try:
+            self.device_lifecycle.recover_pending_decommission()
+        except (SelfRevocationError, ValueError) as exc:
+            LOGGER.warning(
+                "pending self-revocation recovery deferred code=%s",
+                getattr(exc, "code", "decommission_journal_invalid"),
+            )
         self._running = False
-        self.local_client = self._create_mqtt_client(f"umec-local-{config.platform.device_id}")
-        self.platform_client = self._create_platform_client(config)
+        self.local_client = self._create_mqtt_client(f"umec-local-{self.config.platform.device_id}")
+        self.platform_client = self._create_platform_client(self.config)
         self._configure_clients()
         self.http_server = UmecHomeUiSocketServer(
-            config=config,
+            config=self.config,
             config_path=config_path,
             secret_path=secret_path,
             status_provider=self.runtime_status,
@@ -141,6 +151,7 @@ class UmecAgentService:
             device_lifecycle=self.device_lifecycle,
             lock=self.config_lock,
         )
+        self.device_lifecycle.config_updated = self._lifecycle_config_updated
 
     def run(self) -> None:
         self._running = True
@@ -751,7 +762,7 @@ class UmecAgentService:
 
     def _run_provisioned_identity_cleanup(self, rc: int) -> None:
         try:
-            self.device_lifecycle.reset()
+            self.device_lifecycle.discard_revoked_identity()
             LOGGER.info("local provisioned identity reset after platform MQTT auth rejection rc=%s", rc)
         except Exception as exc:  # noqa: BLE001
             self._record_error(f"local identity cleanup failed after platform MQTT auth rejection rc={rc}: {exc}")
