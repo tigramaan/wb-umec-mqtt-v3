@@ -282,6 +282,9 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "usr/share/wb-mqtt-homeui/nginx/includes/wb-umec-mqtt-v3-nginx.conf" not in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/index.html" not in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js" in data_members
+    assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/messages.js" in data_members
+    assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/styles.js" in data_members
+    assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/ui-state.js" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/help.js" not in data_members
     agent_service_text = _control_member_text(
         members["data.tar.gz"],
@@ -292,17 +295,20 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "http_api" not in agent_service_text
     assert "AgentHttpServer" not in agent_service_text
     assert "umec-agent" not in agent_service_text
-    entry_text = _control_member_text(
-        members["data.tar.gz"],
-        "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js",
+    homeui_text = "\n".join(
+        _control_member_text(
+            members["data.tar.gz"],
+            f"usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/{name}",
+        )
+        for name in ("entry.js", "messages.js", "styles.js", "ui-state.js")
     )
-    assert "Disconnecting" in entry_text
-    assert "Отключение" in entry_text
-    assert "Advanced diagnostics" not in entry_text
-    assert "Расширенная диагностика" not in entry_text
-    assert "local_mqtt" not in entry_text
-    assert "localHost" not in entry_text
-    assert "localPort" not in entry_text
+    assert "Disconnecting" in homeui_text
+    assert "Отключение" in homeui_text
+    assert "Advanced diagnostics" not in homeui_text
+    assert "Расширенная диагностика" not in homeui_text
+    assert "local_mqtt" not in homeui_text
+    assert "localHost" not in homeui_text
+    assert "localPort" not in homeui_text
     assert not any("__pycache__" in name or name.endswith(".pyc") for name in data_members)
     service_text = _control_member_text(
         members["data.tar.gz"],

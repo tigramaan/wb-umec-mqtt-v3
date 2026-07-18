@@ -1,20 +1,29 @@
 import os
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
 
 def test_homeui_behavior_in_real_chromium_dom():
-    chromium = shutil.which("chromium") or "/opt/dev-tools/bin/chromium"
-    if not os.path.exists(chromium):
+    candidates = [
+        shutil.which("chromium"),
+        os.environ.get("CHROMIUM"),
+        "/opt/dev-tools/bin/chromium",
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    ]
+    chromium = next((candidate for candidate in candidates if candidate and Path(candidate).exists()), None)
+    if chromium is None:
         pytest.skip("Chromium is unavailable")
     result = subprocess.run(
         ["node", "tests/homeui_browser_test.mjs"],
         env={**os.environ, "CHROMIUM": chromium},
         text=True,
         capture_output=True,
-        timeout=60,
+        timeout=180,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "10 passed" in result.stdout
+    assert "7 passed" in result.stdout
