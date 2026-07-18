@@ -50,6 +50,30 @@ def test_exchange_sends_paired_browser_proof_and_rejects_partial_pair():
         client.exchange(discovery(), "access-token", "csr", "request-key", "session-only")
 
 
+def test_exchange_sends_only_valid_server_assigned_reenrollment_device_id():
+    client = Client([exchange_response()])
+
+    client.exchange(
+        discovery(),
+        "access-token",
+        "csr",
+        "request-key",
+        "12345678-1234-4123-8123-123456789abc",
+        "b" * 43,
+        device_id="dev-0123456789abcdef",
+    )
+
+    assert client.calls[0][2]["deviceId"] == "dev-0123456789abcdef"
+    with pytest.raises(ProvisioningHttpError, match="invalid_reenrollment_device_id"):
+        client.exchange(
+            discovery(),
+            "access-token",
+            "csr",
+            "request-key",
+            device_id="bad/device",
+        )
+
+
 def discovery():
     return Discovery("https://iot.example", "https://iot.example/auth/realms/master",
                      "https://iot.example/activate", "https://iot.example/api/v1/device-provisioning",

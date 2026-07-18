@@ -44,8 +44,9 @@ class Client:
         assert user_code == "ABCD-EFGH"
         return BrowserSession("12345678-1234-4123-8123-123456789abc", "a" * 43, "b" * 43, 300)
 
-    def exchange(self, _discovery, token, csr, key, browser_session_id=None, browser_session_proof=None):
-        self.exchanges.append((token, csr, key, browser_session_id, browser_session_proof))
+    def exchange(self, _discovery, token, csr, key, browser_session_id=None, browser_session_proof=None,
+                 *, device_id=None):
+        self.exchanges.append((token, csr, key, browser_session_id, browser_session_proof, device_id))
         if len(self.exchanges) == 1:
             raise ProvisioningHttpError("network", ambiguous=True)
         return ExchangeIdentity(
@@ -83,6 +84,7 @@ def test_slow_down_and_ambiguous_exchange_reuse_csr_and_idempotency(tmp_path):
     assert client.exchanges[0][1:] == client.exchanges[1][1:]
     assert client.exchanges[0][3] == "12345678-1234-4123-8123-123456789abc"
     assert client.exchanges[0][4] == "b" * 43
+    assert client.exchanges[0][5] is None
     assert coordinator.public_status()["state"] == "mqtt_connecting"
     assert not (tmp_path / "pending.json").exists()
     assert "memory-token" not in "".join(
@@ -192,3 +194,20 @@ def test_inventory_ack_marks_only_mqtt_connecting_flow_connected(tmp_path):
     coordinator.status.state = "awaiting_user"
     coordinator.mark_connected()
     assert coordinator.public_status()["state"] == "awaiting_user"
+
+
+def test_revoked_controller_reuses_stable_device_id_on_next_exchange(tmp_path):
+    client = Client()
+    store = ProvisioningStore(tmp_path)
+    store._atomic_json(
+        store.reenrollment_path,
+        {"schema": "umec.device-reenrollment.v1", "deviceId": "dev-stable-1"},
+        0o600,
+    )
+    coordinator = ProvisioningCoordinator(store, client, clock=lambda: 0, sleeper=lambda _: None)
+
+    run_current(coordinator, "https://iot.example")
+
+    assert len(client.exchanges) == 2
+    assert client.exchanges[0][5] == "dev-stable-1"
+    assert client.exchanges[1][5] == "dev-stable-1"

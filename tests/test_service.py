@@ -1326,6 +1326,48 @@ def test_unprovisioned_auth_rejection_keeps_local_identity():
     assert "platform MQTT connect failed rc=5" in svc.state.last_error
 
 
+def test_unconfigured_service_never_starts_platform_reconnect_loop():
+    svc = service()
+    svc.state.platform_connected = False
+    svc.state.platform_status = "disconnected"
+
+    svc._connect_clients()
+
+    assert hasattr(svc.local_client, "connect_args")
+    assert not hasattr(svc.platform_client, "connect_args")
+    assert svc.state.platform_status == "disconnected"
+
+
+def test_identity_cleanup_replaces_client_without_reconnecting_unconfigured_profile():
+    svc = service()
+    svc._running = True
+    old_client = svc.platform_client
+    created = FakeClient()
+    svc._create_platform_client = lambda _config: created
+    svc._configure_platform_client = lambda _client, _config=None: None
+    unconfigured = replace(
+        svc.config,
+        platform=replace(
+            svc.config.platform,
+            provisioned=False,
+            username=None,
+            password=None,
+            client_cert_file=None,
+            client_key_file=None,
+            assigned_d2p_topic=None,
+            assigned_p2d_topic=None,
+        ),
+    )
+
+    svc._config_updated(unconfigured)
+
+    assert old_client.disconnected is True
+    assert old_client.looping is False
+    assert created.looping is True
+    assert not hasattr(created, "connect_args")
+    assert svc.state.platform_status == "disconnected"
+
+
 def test_failed_connack_then_success_resyncs_once_without_cursor_regression():
     svc = service(inventory_interval_sec=300, state_interval_sec=30)
     seed_relay(svc)

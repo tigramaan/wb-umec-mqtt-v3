@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import ssl
 import urllib.error
 import urllib.parse
@@ -83,13 +84,18 @@ class ProvisioningClient:
         return BrowserSession(session_id, handle, write_token, 300)
 
     def exchange(self, discovery: Discovery, access_token: str, csr: str, idempotency_key: str,
-                 browser_session_id: str | None = None, browser_session_proof: str | None = None) -> ExchangeIdentity:
+                 browser_session_id: str | None = None, browser_session_proof: str | None = None,
+                 *, device_id: str | None = None) -> ExchangeIdentity:
         body = {"csr": csr}
         if bool(browser_session_id) != bool(browser_session_proof):
             raise ProvisioningHttpError("invalid_browser_session")
         if browser_session_id:
             body["browserSessionId"] = browser_session_id
             body["browserSessionProof"] = browser_session_proof
+        if device_id is not None:
+            if re.fullmatch(r"[A-Za-z0-9_.:-]{3,128}", device_id) is None:
+                raise ProvisioningHttpError("invalid_reenrollment_device_id")
+            body["deviceId"] = device_id
         raw = self._json("POST", discovery.exchange_url, body, {
             "Authorization": "Bearer " + access_token, "Idempotency-Key": idempotency_key,
         }, ambiguous=True)

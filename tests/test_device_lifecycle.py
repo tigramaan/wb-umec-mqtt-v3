@@ -185,6 +185,23 @@ def test_reset_cleans_profile_credentials_and_notifies_runtime(tmp_path):
     assert secret["platform"]["password"] is None
 
 
+def test_reset_preserves_server_device_id_for_owner_scoped_reenrollment(tmp_path):
+    flow = ProvisioningFlow()
+    root = tmp_path / "provisioning"
+    current = [config(provisioned=True, root=root)]
+    active = root / "active"
+    active.mkdir(parents=True)
+    (active / "connection.json").write_text(
+        json.dumps({"device_id": "dev-stable-1"}),
+        encoding="utf-8",
+    )
+    use_case = lifecycle(tmp_path, flow, current)
+
+    use_case.reset()
+
+    assert use_case.store.reenrollment_device_id() == "dev-stable-1"
+
+
 def test_status_derives_connected_manual_profile(tmp_path):
     use_case = lifecycle(tmp_path, ProvisioningFlow(), [config()], connected=True)
 

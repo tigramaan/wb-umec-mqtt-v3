@@ -124,11 +124,13 @@ class ProvisioningCoordinator:
             key, csr = self.store.prepare_key_and_csr()
             if not self._is_current(operation_id): return
             idempotency_key = secrets.token_hex(16)
+            reenrollment_device_id = self.store.reenrollment_device_id()
             for attempt in range(3):
                 try:
                     identity = self.client.exchange(
                         discovery, access_token, csr, idempotency_key,
                         browser.session_id, browser.write_token,
+                        device_id=reenrollment_device_id,
                     )
                     break
                 except ProvisioningHttpError as exc:

@@ -105,6 +105,7 @@ class DeviceLifecycle:
 
     def _cleanup_local_identity(self) -> dict[str, Any]:
         with self.config_lock:
+            self.store.preserve_active_device_id()
             updated = clear_provisioned_profile(
                 self.config_provider(),
                 config_path=self.config_path,

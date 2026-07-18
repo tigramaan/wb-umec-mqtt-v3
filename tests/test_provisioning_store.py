@@ -61,3 +61,31 @@ def test_decommission_journal_is_private_durable_and_strict(tmp_path):
         assert str(exc) == "decommission_journal_invalid"
     else:
         raise AssertionError("corrupt journal must fail closed")
+
+
+def test_revoked_identity_preserves_only_server_assigned_reenrollment_handle(tmp_path):
+    store = ProvisioningStore(tmp_path)
+    key, _csr = store.prepare_key_and_csr()
+    store.install(identity(), key, "https://iot.example")
+
+    assert store.reenrollment_device_id() is None
+    assert store.preserve_active_device_id() == "dev"
+    store.reset_local()
+
+    assert not store.active.exists()
+    assert store.reenrollment_device_id() == "dev"
+    raw = json.loads(store.reenrollment_path.read_text(encoding="utf-8"))
+    assert raw == {"schema": "umec.device-reenrollment.v1", "deviceId": "dev"}
+    assert stat.S_IMODE(store.reenrollment_path.stat().st_mode) == 0o600
+
+
+def test_corrupt_reenrollment_handle_fails_closed_and_is_removed(tmp_path):
+    store = ProvisioningStore(tmp_path)
+    tmp_path.mkdir(exist_ok=True)
+    store.reenrollment_path.write_text(
+        '{"schema":"umec.device-reenrollment.v1","deviceId":"bad/device"}',
+        encoding="utf-8",
+    )
+
+    assert store.reenrollment_device_id() is None
+    assert not store.reenrollment_path.exists()

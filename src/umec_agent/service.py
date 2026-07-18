@@ -267,9 +267,10 @@ class UmecAgentService:
     def _connect_clients(self) -> None:
         with self.lock:
             self.state.local_status = "connecting"
-            self.state.platform_status = "connecting"
+            self.state.platform_status = "connecting" if self.config.platform.provisioned else "disconnected"
         self.local_client.connect_async(self.config.local_mqtt.host, self.config.local_mqtt.port, keepalive=30)
-        self.platform_client.connect_async(self.config.platform.host, self.config.platform.port, keepalive=60)
+        if self.config.platform.provisioned:
+            self.platform_client.connect_async(self.config.platform.host, self.config.platform.port, keepalive=60)
 
     def _create_mqtt_client(self, client_id: str) -> mqtt.Client:
         callback_api_version = getattr(getattr(mqtt, "CallbackAPIVersion", None), "VERSION2", None)
@@ -848,7 +849,9 @@ class UmecAgentService:
                 old_platform_client = self.platform_client
                 self.platform_client = new_platform_client
                 self.state.platform_connected = False
-                self.state.platform_status = "connecting" if self._running else "disconnected"
+                self.state.platform_status = (
+                    "connecting" if self._running and config.platform.provisioned else "disconnected"
+                )
                 self.state.pending_requests.clear()
                 self.state.initial_inventory_acked = False
                 new_platform_client = self.platform_client
@@ -858,7 +861,8 @@ class UmecAgentService:
                     old_platform_client.loop_stop()
                 old_platform_client.disconnect()
             if self._running:
-                new_platform_client.connect_async(config.platform.host, config.platform.port, keepalive=60)
+                if config.platform.provisioned:
+                    new_platform_client.connect_async(config.platform.host, config.platform.port, keepalive=60)
                 new_platform_client.loop_start()
 
     def _lifecycle_config_updated(self, config: AgentConfig) -> None:

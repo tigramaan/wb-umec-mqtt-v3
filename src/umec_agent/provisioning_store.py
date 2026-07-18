@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import tempfile
 from dataclasses import asdict, dataclass
@@ -34,6 +35,7 @@ class ProvisioningStore:
         self.root = root
         self.pending_path = root / "pending.json"
         self.decommission_path = root / "decommission.json"
+        self.reenrollment_path = root / "reenrollment.json"
         self.active = root / "active"
         self.candidate = root / "candidate"
 
@@ -108,6 +110,41 @@ class ProvisioningStore:
         if self.active.exists():
             shutil.rmtree(self.active)
 
+    def preserve_active_device_id(self) -> str | None:
+        try:
+            connection = json.loads((self.active / "connection.json").read_text(encoding="utf-8"))
+            device_id = connection["device_id"]
+        except FileNotFoundError:
+            return self.reenrollment_device_id()
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise ValueError("reenrollment_identity_unavailable") from exc
+        if not self._valid_device_id(device_id):
+            raise ValueError("reenrollment_identity_invalid")
+        self._atomic_json(
+            self.reenrollment_path,
+            {"schema": "umec.device-reenrollment.v1", "deviceId": device_id},
+            0o600,
+        )
+        return device_id
+
+    def reenrollment_device_id(self) -> str | None:
+        try:
+            payload = json.loads(self.reenrollment_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except (TypeError, ValueError, json.JSONDecodeError):
+            self._remove_reenrollment_handle()
+            return None
+        if (
+            not isinstance(payload, dict)
+            or set(payload) != {"schema", "deviceId"}
+            or payload.get("schema") != "umec.device-reenrollment.v1"
+            or not self._valid_device_id(payload.get("deviceId"))
+        ):
+            self._remove_reenrollment_handle()
+            return None
+        return payload["deviceId"]
+
     def save_decommission(self, pending: PendingDecommission) -> None:
         if not self._valid_decommission(pending):
             raise ValueError("decommission_journal_invalid")
@@ -152,6 +189,17 @@ class ProvisioningStore:
             and value.state in {"requested", "accepted"}
             and (value.operation_id is None or value.operation_id == value.idempotency_key)
         )
+
+    @staticmethod
+    def _valid_device_id(value: Any) -> bool:
+        return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{3,128}", value) is not None
+
+    def _remove_reenrollment_handle(self) -> None:
+        try:
+            self.reenrollment_path.unlink()
+            self._fsync_dir(self.root)
+        except FileNotFoundError:
+            pass
 
     def _atomic_json(self, path: Path, value: dict[str, Any], mode: int) -> None:
         self.root.mkdir(parents=True, mode=0o700, exist_ok=True)
