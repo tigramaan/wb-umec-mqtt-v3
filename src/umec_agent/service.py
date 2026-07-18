@@ -21,11 +21,10 @@ except ImportError as exc:  # pragma: no cover - startup guard
 from .commands import CommandError, P2dAction, PlatformResponse, parse_platform_payload
 from .controller_identity import read_controller_display_name
 from .config import DEFAULT_CONFIG_PATH, DEFAULT_SECRET_PATH, AgentConfig, load_config, validate_mtls_file
+from .device_lifecycle import DeviceLifecycle
 from .provisioning import ProvisioningCoordinator
 from .provisioning_client import ProvisioningClient
 from .provisioning_store import ProvisioningStore
-from .config import public_config_payload, secret_config_payload
-from .config_pair_store import write_config_pair
 from .http import UmecHomeUiSocketServer
 from .local_wb import SERVICE_DEVICES, WirenBoardSnapshot
 from .protocol import (
@@ -112,9 +111,21 @@ class UmecAgentService:
         self.lock = threading.RLock()
         self.publish_lock = threading.Lock()
         self.stop_event = threading.Event()
+        self.config_lock = threading.RLock()
         self.provisioning_store = ProvisioningStore(Path("/var/lib/wb-umec-mqtt-v3-agent/provisioning"))
-        self.provisioning = ProvisioningCoordinator(self.provisioning_store, ProvisioningClient(),
-                                                    installed=self._activate_provisioned_identity)
+        self.provisioning = ProvisioningCoordinator(self.provisioning_store, ProvisioningClient())
+        self.device_lifecycle = DeviceLifecycle(
+            provisioning=self.provisioning,
+            store=self.provisioning_store,
+            config_provider=lambda: self.config,
+            config_path=config_path,
+            secret_path=secret_path,
+            status_provider=self.runtime_status,
+            config_updated=self._lifecycle_config_updated,
+            restart_requested=self.stop,
+            config_lock=self.config_lock,
+        )
+        self.provisioning.installed = self.device_lifecycle.activate_installed_identity
         self._running = False
         self.local_client = self._create_mqtt_client(f"umec-local-{config.platform.device_id}")
         self.platform_client = self._create_platform_client(config)
@@ -127,7 +138,8 @@ class UmecAgentService:
             modules_provider=self.module_summaries,
             controls_provider=self.control_summaries,
             config_updated=self._config_updated,
-            provisioning=self.provisioning,
+            device_lifecycle=self.device_lifecycle,
+            lock=self.config_lock,
         )
 
     def run(self) -> None:
@@ -151,21 +163,6 @@ class UmecAgentService:
 
     def stop(self) -> None:
         self.stop_event.set()
-
-    def _activate_provisioned_identity(self) -> None:
-        connection = json.loads((self.provisioning_store.active / "connection.json").read_text(encoding="utf-8"))
-        public = public_config_payload(self.config)
-        public["platform"] = {
-            "host": connection["host"], "port": connection["port"], "tenant": connection["tenant_id"],
-            "device_id": connection["device_id"], "tls": True, "ca_file": None,
-            "insecure_tls": False, "transport": "tcp", "websocket_path": "/mqtt", "protocol_version": "3.1.1",
-            "client_cert_file": str(self.provisioning_store.active / "certificate.pem"),
-            "client_key_file": str(self.provisioning_store.active / "private-key.pem"),
-            "assigned_d2p_topic": connection["d2p_topic"], "assigned_p2d_topic": connection["p2d_topic"],
-            "provisioned": True,
-        }
-        write_config_pair(self.config_path, public, 0o600, self.secret_path, secret_config_payload(self.config), 0o600)
-        self.stop()
 
     def _configure_clients(self) -> None:
         self.local_client.on_connect = self._on_local_connect
@@ -431,7 +428,7 @@ class UmecAgentService:
                 self.state.last_platform_acceptance_ts = self.state.last_platform_response_ts
             if pending is not None and pending.kind == "inventory" and self._platform_acceptance(response) == "accepted":
                 self.state.initial_inventory_acked = True
-                self.provisioning.mark_connected()
+                self.device_lifecycle.mark_connected()
         if missing:
             self._record_error(f"unmatched platform response id={response.response_id}")
 
@@ -754,7 +751,7 @@ class UmecAgentService:
 
     def _run_provisioned_identity_cleanup(self, rc: int) -> None:
         try:
-            self.http_server.reset_local_identity()
+            self.device_lifecycle.reset()
             LOGGER.info("local provisioned identity reset after platform MQTT auth rejection rc=%s", rc)
         except Exception as exc:  # noqa: BLE001
             self._record_error(f"local identity cleanup failed after platform MQTT auth rejection rc={rc}: {exc}")
@@ -852,6 +849,10 @@ class UmecAgentService:
             if self._running:
                 new_platform_client.connect_async(config.platform.host, config.platform.port, keepalive=60)
                 new_platform_client.loop_start()
+
+    def _lifecycle_config_updated(self, config: AgentConfig) -> None:
+        self._config_updated(config)
+        self.http_server.replace_config(config)
 
     def _mark_inventory_dirty_locked(self) -> None:
         self.state.inventory_dirty = True

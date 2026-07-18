@@ -428,7 +428,7 @@ def test_encrypted_mtls_is_passed_to_paho_v2_via_ssl_context(monkeypatch, tmp_pa
     assert not hasattr(platform, "auth")
 
 
-def test_connection_profile_update_rebuilds_running_platform_client(monkeypatch):
+def test_client_swap_rebuilds_running_platform_client_on_connection_profile_update(monkeypatch):
     FakePahoClient.created = []
     monkeypatch.setattr(service_module, "mqtt", FakePahoV2)
     svc = UmecAgentService(config())
@@ -1302,7 +1302,7 @@ def test_provisioned_identity_auth_rejection_resets_local_identity():
     svc.config = replace(svc.config, platform=replace(svc.config.platform, provisioned=True))
     cleanup_threads = []
     resets = []
-    svc.http_server.reset_local_identity = lambda: resets.append("reset") or {"state": "unconfigured"}
+    svc.device_lifecycle.reset = lambda: resets.append("reset") or {"state": "unconfigured"}
     svc._start_provisioned_identity_cleanup_thread = lambda rc: cleanup_threads.append(rc) or svc._run_provisioned_identity_cleanup(rc)
 
     svc._on_platform_connect(svc.platform_client, None, {}, 5, None)

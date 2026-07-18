@@ -23,7 +23,7 @@ def config(socket_path):
     )
 
 
-def start_server(tmp_path, provisioning=None, platform_connected=False):
+def start_server(tmp_path, device_lifecycle=None, platform_connected=False):
     socket_path = Path("/run/user") / str(os.getuid()) / f"wb-umec-mqtt-v3-test-{os.getpid()}-{tmp_path.name}" / "homeui.sock"
     holder = {}
 
@@ -61,7 +61,7 @@ def start_server(tmp_path, provisioning=None, platform_connected=False):
         },
         modules_provider=lambda: [{"stableId": "wb-msw-v4_137", "published": True, "type": "physical"}],
         controls_provider=controls_provider,
-        provisioning=provisioning,
+        device_lifecycle=device_lifecycle,
         trusted_peer_uid=os.getuid(),
     )
     holder["server"] = server
@@ -69,12 +69,13 @@ def start_server(tmp_path, provisioning=None, platform_connected=False):
     return server
 
 
-class FakeProvisioning:
+class FakeDeviceLifecycle:
     def __init__(self):
         self.calls = []
+        self.status = {"state": "unconfigured"}
 
     def public_status(self):
-        return {"state": "unconfigured"}
+        return self.status
 
     def start(self, origin):
         self.calls.append(("start", origin))
@@ -86,8 +87,8 @@ class FakeProvisioning:
 
 
 def test_provisioning_old_and_flat_aliases_have_the_same_contract(tmp_path):
-    provisioning = FakeProvisioning()
-    server = start_server(tmp_path, provisioning)
+    device_lifecycle = FakeDeviceLifecycle()
+    server = start_server(tmp_path, device_lifecycle)
     try:
         for path in ("/provisioning/status", "/provisioning-status"):
             assert request(server, path) == (200, {"state": "unconfigured"})
@@ -97,7 +98,7 @@ def test_provisioning_old_and_flat_aliases_have_the_same_contract(tmp_path):
             assert payload == {"state": "authorizing"}
         for path in ("/provisioning/reset", "/provisioning-reset"):
             assert request(server, path, method="POST", body={})[0] == 202
-        assert len(provisioning.calls) == 6
+        assert len(device_lifecycle.calls) == 6
     finally:
         server.stop()
 
@@ -152,9 +153,17 @@ def request(
 
 
 
-def test_provisioning_status_derives_connected_existing_profile(tmp_path):
-    provisioning = FakeProvisioning()
-    server = start_server(tmp_path, provisioning, platform_connected=True)
+def test_provisioning_status_preserves_connected_existing_profile_response(tmp_path):
+    device_lifecycle = FakeDeviceLifecycle()
+    device_lifecycle.status = {
+        "state": "connected_manual_or_imported",
+        "errorCode": None,
+        "userCode": None,
+        "verificationUriComplete": None,
+        "activationUrl": None,
+        "expiresAt": None,
+    }
+    server = start_server(tmp_path, device_lifecycle, platform_connected=True)
     try:
         status, payload = request(server, "/provisioning-status")
         assert status == 200
@@ -164,32 +173,14 @@ def test_provisioning_status_derives_connected_existing_profile(tmp_path):
         server.stop()
 
 
-def test_reset_local_identity_removes_platform_credentials_and_profile(tmp_path):
-    provisioning = FakeProvisioning()
-    updated = []
-    server = start_server(tmp_path, provisioning, platform_connected=True)
-    server.config_updated = updated.append
+def test_reset_local_identity_delegates_to_device_lifecycle(tmp_path):
+    device_lifecycle = FakeDeviceLifecycle()
+    server = start_server(tmp_path, device_lifecycle, platform_connected=True)
     try:
         status, payload = request(server, "/provisioning-reset", method="POST", body={})
         assert status == 202
         assert payload["state"] == "unconfigured"
-        assert provisioning.calls == [("reset", None)]
-        assert updated
-        status, payload = request(server, "/config")
-        assert status == 200
-        assert payload["platform"]["username_configured"] is False
-        assert payload["platform"]["password_configured"] is False
-        assert payload["platform"]["mtls_configured"] is False
-        status, payload = request(server, "/provisioning-status")
-        assert status == 200
-        assert payload["state"] == "unconfigured"
-        public_payload, secret_payload = load_config_pair(tmp_path / "config.json", tmp_path / "secret.json")
-        assert public_payload["platform"]["provisioned"] is False
-        assert public_payload["platform"]["assigned_d2p_topic"] is None
-        assert public_payload["platform"]["assigned_p2d_topic"] is None
-        assert public_payload["platform"]["ca_file"] is None
-        assert secret_payload["platform"]["username"] is None
-        assert secret_payload["platform"]["password"] is None
+        assert device_lifecycle.calls == [("reset", None)]
     finally:
         server.stop()
 

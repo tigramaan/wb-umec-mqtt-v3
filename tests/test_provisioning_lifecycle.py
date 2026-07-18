@@ -1,3 +1,4 @@
+import json
 import threading
 
 from umec_agent.provisioning import ProvisioningCoordinator
@@ -128,6 +129,57 @@ def test_reset_cancels_in_progress_device_flow(tmp_path):
     release_poll_wait.set()
     assert coordinator.public_status()["state"] == "unconfigured"
     assert not (tmp_path / "pending.json").exists()
+
+
+def test_reset_serializes_with_identity_install_and_wins_final_state(tmp_path):
+    install_entered = threading.Event()
+    release_install = threading.Event()
+    reset_finished = threading.Event()
+
+    class BlockingStore(ProvisioningStore):
+        def install(self, identity, key_pem):
+            install_entered.set()
+            assert release_install.wait(2)
+            super().install(identity, key_pem)
+
+    store = BlockingStore(tmp_path)
+    coordinator = ProvisioningCoordinator(store, Client(), clock=lambda: 0, sleeper=lambda _: None)
+    coordinator.start("https://iot.example")
+    assert install_entered.wait(2)
+
+    def reset():
+        coordinator.reset()
+        reset_finished.set()
+
+    reset_thread = threading.Thread(target=reset)
+    reset_thread.start()
+    assert not reset_finished.wait(0.1)
+    release_install.set()
+    reset_thread.join(2)
+
+    assert reset_finished.is_set()
+    assert coordinator.public_status()["state"] == "unconfigured"
+    assert not store.active.exists()
+
+
+def test_restart_discards_valid_pending_grant(tmp_path):
+    pending_path = tmp_path / "pending.json"
+    pending_path.write_text(
+        json.dumps(
+            {
+                "origin": "https://iot.example",
+                "device_code": "device-secret",
+                "expires_at": 60,
+                "interval": 5,
+                "browser_session_id": "12345678-1234-4123-8123-123456789abc",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    ProvisioningCoordinator(ProvisioningStore(tmp_path), Client(), clock=lambda: 10)
+
+    assert not pending_path.exists()
 
 
 def test_inventory_ack_marks_only_mqtt_connecting_flow_connected(tmp_path):

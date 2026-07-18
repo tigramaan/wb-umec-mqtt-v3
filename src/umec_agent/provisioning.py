@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import secrets
 import threading
 import time
@@ -8,8 +9,11 @@ from typing import Any, Callable
 from urllib.parse import quote
 
 from .provisioning_client import ProvisioningClient, ProvisioningHttpError
-from .provisioning_contracts import ContractError, normalize_origin
+from .provisioning_contracts import ContractError, ExchangeIdentity, normalize_origin
 from .provisioning_store import PendingGrant, ProvisioningStore
+
+
+LOGGER = logging.getLogger("wb-umec-mqtt-v3-agent.provisioning")
 
 
 @dataclass
@@ -35,8 +39,12 @@ class ProvisioningCoordinator:
         self.store, self.client, self.clock, self.sleeper = store, client or ProvisioningClient(), clock, sleeper
         self.installed = installed
         self.status = ProvisioningStatus("connected" if store.active.exists() else "unconfigured")
-        self._lock, self._thread = threading.Lock(), None
+        self._lock, self._commit_lock, self._thread = threading.Lock(), threading.Lock(), None
         self._operation_id = 0
+        pending = self.store.load_pending(self.clock())
+        if pending is not None:
+            self.store.clear_pending()
+            LOGGER.info("discarded pending device grant after controller restart")
 
     def start(self, origin_value: str) -> dict[str, Any]:
         origin = normalize_origin(origin_value)
@@ -50,12 +58,13 @@ class ProvisioningCoordinator:
         return self.status.public()
 
     def reset(self) -> dict[str, Any]:
-        with self._lock:
-            self._operation_id += 1
-            self._thread = None
-            self.store.reset_local()
-            self.status = ProvisioningStatus()
-            return self.status.public()
+        with self._commit_lock:
+            with self._lock:
+                self._operation_id += 1
+                self._thread = None
+                self.store.reset_local()
+                self.status = ProvisioningStatus()
+                return self.status.public()
 
     def public_status(self) -> dict[str, Any]:
         with self._lock: return self.status.public()
@@ -90,9 +99,15 @@ class ProvisioningCoordinator:
             browser = self.client.create_browser_session(discovery, auth.user_code)
             if not self._is_current(operation_id): return
             expires_at = self.clock() + auth.expires_in
-            self.store.save_pending(PendingGrant(origin, auth.device_code, expires_at, auth.interval, browser.session_id))
-            if not self._set(operation_id, "awaiting_user", user_code=auth.user_code, verification_uri_complete=auth.verification_uri_complete,
-                             activation_url=origin + "/activate?user_code=" + quote(auth.user_code, safe="-") + "#activation_handle=" + browser.handle, expires_at=expires_at, error_code=None): return
+            if not self._await_user_if_current(
+                operation_id,
+                PendingGrant(origin, auth.device_code, expires_at, auth.interval, browser.session_id),
+                user_code=auth.user_code,
+                verification_uri_complete=auth.verification_uri_complete,
+                activation_url=origin + "/activate?user_code=" + quote(auth.user_code, safe="-")
+                + "#activation_handle=" + browser.handle,
+            ):
+                return
             interval = auth.interval
             while self.clock() < expires_at:
                 self.sleeper(interval)
@@ -118,11 +133,7 @@ class ProvisioningCoordinator:
                     self.sleeper(1 << attempt)
                     if not self._is_current(operation_id): return
             access_token = None
-            if not self._is_current(operation_id): return
-            self.store.install(identity, key)
-            self.store.clear_pending()
-            if not self._set(operation_id, "mqtt_connecting", expires_at=None): return
-            if self.installed: self.installed()
+            if not self._install_if_current(operation_id, identity, key): return
         except (ContractError, ProvisioningHttpError, ValueError, OSError) as exc:
             if self._is_current(operation_id):
                 code = getattr(exc, "code", "provisioning_failed")
@@ -130,3 +141,44 @@ class ProvisioningCoordinator:
                 self._set(operation_id, "unconfigured", error_code=code, user_code=None, verification_uri_complete=None, expires_at=None)
         finally:
             access_token = None
+
+    def _await_user_if_current(
+        self,
+        operation_id: int,
+        pending: PendingGrant,
+        *,
+        user_code: str,
+        verification_uri_complete: str,
+        activation_url: str,
+    ) -> bool:
+        with self._commit_lock:
+            with self._lock:
+                if operation_id != self._operation_id:
+                    return False
+                self.store.save_pending(pending)
+                self.status.state = "awaiting_user"
+                self.status.user_code = user_code
+                self.status.verification_uri_complete = verification_uri_complete
+                self.status.activation_url = activation_url
+                self.status.expires_at = pending.expires_at
+                self.status.error_code = None
+                return True
+
+    def _install_if_current(
+        self,
+        operation_id: int,
+        identity: ExchangeIdentity,
+        key: bytes,
+    ) -> bool:
+        with self._commit_lock:
+            with self._lock:
+                if operation_id != self._operation_id:
+                    return False
+            self.store.install(identity, key)
+            self.store.clear_pending()
+            with self._lock:
+                self.status.state = "mqtt_connecting"
+                self.status.expires_at = None
+            if self.installed:
+                self.installed()
+            return True

@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from .config import AgentConfig, ControlPolicy, ControlPolicyEntry, ModulePolicy, redacted_config
 from .config_store import apply_config_update
-from .provisioning import ProvisioningCoordinator
+from .device_lifecycle import ConfigLockPort, DeviceLifecyclePort
 
 
 EXTENSION_ID = "umec-mqtt-v3"
@@ -39,8 +39,9 @@ class UmecHomeUiSocketServer:
         modules_provider: Callable[[], list[dict[str, Any]]] | None = None,
         controls_provider: Callable[[str], dict[str, Any]] | None = None,
         config_updated: Callable[[AgentConfig], None] | None = None,
-        provisioning: ProvisioningCoordinator | None = None,
+        device_lifecycle: DeviceLifecyclePort | None = None,
         trusted_peer_uid: int = 0,
+        lock: ConfigLockPort | None = None,
     ) -> None:
         self.config = config
         self.config_path = config_path
@@ -49,9 +50,9 @@ class UmecHomeUiSocketServer:
         self.modules_provider = modules_provider or (lambda: [])
         self.controls_provider = controls_provider or (lambda _device_id: {"device": {}, "controls": []})
         self.config_updated = config_updated
-        self.provisioning = provisioning
+        self.device_lifecycle = device_lifecycle
         self.trusted_peer_uid = trusted_peer_uid
-        self._lock = threading.RLock()
+        self._lock = lock or threading.RLock()
         self._httpd: BoundedUnixHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -61,19 +62,9 @@ class UmecHomeUiSocketServer:
             return Path(self.config.web.socket_path)
 
     def provisioning_status(self) -> dict[str, Any]:
-        payload = self.provisioning.public_status() if self.provisioning else {"state": "manual_configured"}
-        if payload.get("state") == "unconfigured":
-            status = self.status_provider()
-            if status.get("platformMqttConnected") and (self.config.platform.username or self.config.platform.mtls_configured):
-                return {
-                    "state": "connected_manual_or_imported",
-                    "errorCode": None,
-                    "userCode": None,
-                    "verificationUriComplete": None,
-                    "activationUrl": None,
-                    "expiresAt": None,
-                }
-        return payload
+        if self.device_lifecycle is None:
+            return {"state": "manual_configured"}
+        return self.device_lifecycle.public_status()
 
     def start(self) -> None:
         with self._lock:
@@ -214,18 +205,18 @@ class UmecHomeUiSocketServer:
                     if role != "admin":
                         self._send_error(HTTPStatus.FORBIDDEN, "forbidden", "Admin role is required")
                         return
-                    if outer.provisioning is None:
+                    if outer.device_lifecycle is None:
                         self._send_error(HTTPStatus.CONFLICT, "provisioning_unavailable", "Provisioning is unavailable")
                         return
                     try:
                         if provisioning_actions[path] == "reset":
                             payload = self._json_body()
                             if payload: raise ValueError("reset request must be empty")
-                            result = outer.reset_local_identity()
+                            result = outer.device_lifecycle.reset()
                         else:
                             payload = self._json_body()
                             if set(payload) != {"origin"}: raise ValueError("request must contain only origin")
-                            result = outer.provisioning.start(payload["origin"])
+                            result = outer.device_lifecycle.start(payload["origin"])
                         self._send_json(HTTPStatus.ACCEPTED, result, no_store=True)
                     except (ValueError, TypeError) as exc:
                         self._send_error(HTTPStatus.BAD_REQUEST, "invalid_platform_url", _safe_message(str(exc)))
@@ -332,44 +323,9 @@ class UmecHomeUiSocketServer:
                 self.config_updated(result.config)
             return {"restartRequired": result.restart_required, "config": result.config}
 
-    def reset_local_identity(self) -> dict[str, Any]:
-        result = self.provisioning.reset() if self.provisioning else {
-            "state": "unconfigured",
-            "errorCode": None,
-            "userCode": None,
-            "verificationUriComplete": None,
-            "activationUrl": None,
-            "expiresAt": None,
-        }
+    def replace_config(self, config: AgentConfig) -> None:
         with self._lock:
-            update = apply_config_update(
-                current=self.config,
-                payload={
-                    "config": {
-                        "platform": {
-                            "assigned_d2p_topic": None,
-                            "assigned_p2d_topic": None,
-                            "ca_file": None,
-                            "client_cert_file": None,
-                            "client_key_file": None,
-                            "provisioned": False,
-                        }
-                    },
-                    "credentials": {
-                        "platform": {
-                            "remove_username": True,
-                            "remove_password": True,
-                            "remove_client_key_password": True,
-                        }
-                    },
-                },
-                config_path=self.config_path,
-                secret_path=self.secret_path,
-            )
-            self.config = update.config
-            if self.config_updated is not None:
-                self.config_updated(update.config)
-        return result
+            self.config = config
 
     def update_modules(self, payload: dict[str, Any]) -> AgentConfig:
         overrides = payload.get("overrides")
