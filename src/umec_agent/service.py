@@ -43,6 +43,7 @@ LOCAL_TOPICS = ("/devices/+/controls/#", "/devices/+/meta/#")
 INITIAL_SNAPSHOT_SETTLE_SEC = 1.0
 STATE_DIAGNOSTICS_ENV = "WB_UMEC_STATE_DIAGNOSTICS"
 CONFIG_ERROR_EXIT_STATUS = 78
+PLATFORM_IDENTITY_REJECTED_REASON_CODES = {4, 5, 134, 135, 142}
 
 
 @dataclass
@@ -76,6 +77,7 @@ class RuntimeState:
     last_state_module_ids: tuple[str, ...] = ()
     pending_requests: OrderedDict[int, "PendingPlatformRequest"] = field(default_factory=OrderedDict)
     initial_inventory_acked: bool = False
+    local_identity_cleanup_scheduled: bool = False
 
 
 @dataclass(frozen=True)
@@ -356,7 +358,10 @@ class UmecAgentService:
             self.state.platform_connected = rc == 0
             self.state.platform_status = "connected" if rc == 0 else "disconnected"
         if rc != 0:
-            self._record_error(f"platform MQTT connect failed rc={rc}")
+            if self._schedule_provisioned_identity_cleanup(rc):
+                self._record_error(f"provisioned platform identity rejected rc={rc}; local identity cleanup scheduled")
+            else:
+                self._record_error(f"platform MQTT connect failed rc={rc}")
             return
         if was_connected:
             return
@@ -725,6 +730,37 @@ class UmecAgentService:
             return int(value)
         except (TypeError, ValueError):
             return 0 if reason_code == 0 else 1
+
+    def _schedule_provisioned_identity_cleanup(self, rc: int) -> bool:
+        if rc not in PLATFORM_IDENTITY_REJECTED_REASON_CODES:
+            return False
+        with self.lock:
+            if not self.config.platform.provisioned:
+                return False
+            if self.state.local_identity_cleanup_scheduled:
+                return True
+            self.state.local_identity_cleanup_scheduled = True
+        self._start_provisioned_identity_cleanup_thread(rc)
+        return True
+
+    def _start_provisioned_identity_cleanup_thread(self, rc: int) -> None:
+        thread = threading.Thread(
+            target=self._run_provisioned_identity_cleanup,
+            args=(rc,),
+            name="umec-platform-identity-cleanup",
+            daemon=True,
+        )
+        thread.start()
+
+    def _run_provisioned_identity_cleanup(self, rc: int) -> None:
+        try:
+            self.http_server.reset_local_identity()
+            LOGGER.info("local provisioned identity reset after platform MQTT auth rejection rc=%s", rc)
+        except Exception as exc:  # noqa: BLE001
+            self._record_error(f"local identity cleanup failed after platform MQTT auth rejection rc={rc}: {exc}")
+        finally:
+            with self.lock:
+                self.state.local_identity_cleanup_scheduled = False
 
     def _record_error(self, message: str) -> None:
         with self.lock:

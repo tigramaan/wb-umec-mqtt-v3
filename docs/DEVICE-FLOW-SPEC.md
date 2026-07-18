@@ -1,6 +1,6 @@
 # Controller Device Authorization provisioning
 
-Version 0.4 implements the controller side of `umec.iot.discovery.v1` and
+Version 0.5 implements the controller side of `umec.iot.discovery.v1` and
 `umec.device-provisioning.exchange.v1`. The only onboarding input is an HTTPS
 platform origin. Discovery, OIDC metadata, MQTT endpoint, OAuth client and scope,
 exchange response, certificate lifetime and exact MQTT topics are guarded before
@@ -33,6 +33,16 @@ Stable error codes include `invalid_platform_url`, `invalid_discovery`,
 | Exact topics and inventory-first gate | `config.py`, `service.py` | service/config regression suite |
 | Admin-only native HomeUI API | `http.py`, HomeUI extension contract v1 | HTTP and static tests |
 | Unprivileged account and purge semantics | Debian control scripts/unit | package tests and package inspection |
+| Broker-auth rejected identity cleanup | `service.py`, `http.py` reset path | `test_service.py` auth rejection reset tests |
+
+## Automatic cleanup
+
+If a provisioned controller is rejected by the platform MQTT broker with an
+authorization failure, the agent treats the local identity as revoked. It
+schedules reset through the same HomeUI/provisioning reset path used by an
+Administrator disconnect action, removes the local certificate/topic/profile
+state, and returns the device to onboarding. Transient network failures do not
+reset identity.
 
 ## Operator runbook
 

@@ -1297,6 +1297,35 @@ def test_duplicate_successful_platform_connect_does_not_resync_or_reset_cursors(
     assert svc.state.state_dirty is False
 
 
+def test_provisioned_identity_auth_rejection_resets_local_identity():
+    svc = service(inventory_interval_sec=300, state_interval_sec=30)
+    svc.config = replace(svc.config, platform=replace(svc.config.platform, provisioned=True))
+    cleanup_threads = []
+    resets = []
+    svc.http_server.reset_local_identity = lambda: resets.append("reset") or {"state": "unconfigured"}
+    svc._start_provisioned_identity_cleanup_thread = lambda rc: cleanup_threads.append(rc) or svc._run_provisioned_identity_cleanup(rc)
+
+    svc._on_platform_connect(svc.platform_client, None, {}, 5, None)
+
+    assert cleanup_threads == [5]
+    assert resets == ["reset"]
+    assert svc.state.platform_connected is False
+    assert svc.state.platform_status == "disconnected"
+    assert svc.state.local_identity_cleanup_scheduled is False
+    assert "provisioned platform identity rejected rc=5" in svc.state.last_error
+
+
+def test_unprovisioned_auth_rejection_keeps_local_identity():
+    svc = service(inventory_interval_sec=300, state_interval_sec=30)
+    cleanup_threads = []
+    svc._start_provisioned_identity_cleanup_thread = lambda rc: cleanup_threads.append(rc)
+
+    svc._on_platform_connect(svc.platform_client, None, {}, 5, None)
+
+    assert cleanup_threads == []
+    assert "platform MQTT connect failed rc=5" in svc.state.last_error
+
+
 def test_failed_connack_then_success_resyncs_once_without_cursor_regression():
     svc = service(inventory_interval_sec=300, state_interval_sec=30)
     seed_relay(svc)
