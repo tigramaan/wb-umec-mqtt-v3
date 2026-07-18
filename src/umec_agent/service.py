@@ -141,6 +141,7 @@ class UmecAgentService:
         self._running = False
         self.local_client = self._create_mqtt_client(f"umec-local-{self.config.platform.device_id}")
         self.platform_client = self._create_platform_client(self.config)
+        self._platform_loop_started = False
         self._configure_clients()
         self.http_server = UmecHomeUiSocketServer(
             config=self.config,
@@ -160,7 +161,9 @@ class UmecAgentService:
         self._connect_clients()
         self.http_server.start()
         self.local_client.loop_start()
-        self.platform_client.loop_start()
+        if self.config.platform.provisioned:
+            self.platform_client.loop_start()
+            self._platform_loop_started = True
         LOGGER.info("UMEC MQTT v3 agent started for %s/%s", self.config.platform.tenant, self.config.platform.device_id)
         try:
             while not self.stop_event.is_set():
@@ -170,7 +173,9 @@ class UmecAgentService:
             self._running = False
             self.http_server.stop()
             self.local_client.loop_stop()
-            self.platform_client.loop_stop()
+            if self._platform_loop_started:
+                self.platform_client.loop_stop()
+                self._platform_loop_started = False
             self.local_client.disconnect()
             self.platform_client.disconnect()
 
@@ -859,13 +864,14 @@ class UmecAgentService:
                 new_platform_client = self.platform_client
         if new_platform_client is not None:
             if old_platform_client is not None:
-                if self._running:
+                if self._platform_loop_started:
                     old_platform_client.loop_stop()
+                    self._platform_loop_started = False
                 old_platform_client.disconnect()
-            if self._running:
-                if config.platform.provisioned:
-                    new_platform_client.connect_async(config.platform.host, config.platform.port, keepalive=60)
+            if self._running and config.platform.provisioned:
+                new_platform_client.connect_async(config.platform.host, config.platform.port, keepalive=60)
                 new_platform_client.loop_start()
+                self._platform_loop_started = True
 
     def _lifecycle_config_updated(self, config: AgentConfig) -> None:
         self._config_updated(config)

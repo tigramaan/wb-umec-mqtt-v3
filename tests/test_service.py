@@ -446,11 +446,11 @@ def test_unprovisioned_profile_update_rebuilds_client_without_connecting(monkeyp
     assert svc.state.pending_requests == {}
     assert svc.state.initial_inventory_acked is False
     assert old.disconnected is True
-    assert old.looping is False
+    assert not hasattr(old, "looping")
     assert svc.platform_client is not old
     assert svc.platform_client.kwargs["transport"] == "websockets"
     assert not hasattr(svc.platform_client, "connect_args")
-    assert svc.platform_client.looping is True
+    assert not hasattr(svc.platform_client, "looping")
     assert svc.state.platform_connected is False
 
 
@@ -1352,6 +1352,8 @@ def test_identity_cleanup_replaces_client_without_reconnecting_unconfigured_prof
             assigned_p2d_topic="tenant-a/device/p2d",
         ),
     )
+    svc._platform_loop_started = True
+    svc.platform_client.looping = True
     old_client = svc.platform_client
     created = FakeClient()
     svc._create_platform_client = lambda _config: created
@@ -1374,7 +1376,7 @@ def test_identity_cleanup_replaces_client_without_reconnecting_unconfigured_prof
 
     assert old_client.disconnected is True
     assert old_client.looping is False
-    assert created.looping is True
+    assert not hasattr(created, "looping")
     assert not hasattr(created, "connect_args")
     assert svc.state.platform_status == "disconnected"
 
