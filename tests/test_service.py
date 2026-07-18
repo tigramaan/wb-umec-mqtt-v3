@@ -216,7 +216,7 @@ def test_service_constructs_and_handles_callbacks_with_paho_v1_shape(monkeypatch
     assert "platform MQTT disconnected rc=1" in svc.state.last_error
 
 
-def test_paho_151_default_tls_starts_without_password_keyword(monkeypatch):
+def test_paho_151_unprovisioned_default_tls_never_connects(monkeypatch):
     Paho151Client.created = []
     monkeypatch.setattr(service_module, "mqtt", Paho151)
     cfg = replace(config(), platform=replace(config().platform, tls=True))
@@ -227,7 +227,7 @@ def test_paho_151_default_tls_starts_without_password_keyword(monkeypatch):
     platform = Paho151Client.created[1]
     assert platform.tls["certfile"] is None
     assert platform.tls["keyfile"] is None
-    assert platform.connect_args == (("iot.umec.space", 8883), {"keepalive": 60})
+    assert not hasattr(platform, "connect_args")
 
 
 def test_unprovisioned_missing_ca_file_does_not_block_homeui_startup(monkeypatch, tmp_path, caplog):
@@ -428,7 +428,7 @@ def test_encrypted_mtls_is_passed_to_paho_v2_via_ssl_context(monkeypatch, tmp_pa
     assert not hasattr(platform, "auth")
 
 
-def test_client_swap_rebuilds_running_platform_client_on_connection_profile_update(monkeypatch):
+def test_unprovisioned_profile_update_rebuilds_client_without_connecting(monkeypatch):
     FakePahoClient.created = []
     monkeypatch.setattr(service_module, "mqtt", FakePahoV2)
     svc = UmecAgentService(config())
@@ -449,7 +449,7 @@ def test_client_swap_rebuilds_running_platform_client_on_connection_profile_upda
     assert old.looping is False
     assert svc.platform_client is not old
     assert svc.platform_client.kwargs["transport"] == "websockets"
-    assert svc.platform_client.connect_args == (("ws.example", 443), {"keepalive": 60})
+    assert not hasattr(svc.platform_client, "connect_args")
     assert svc.platform_client.looping is True
     assert svc.state.platform_connected is False
 
@@ -1341,6 +1341,17 @@ def test_unconfigured_service_never_starts_platform_reconnect_loop():
 def test_identity_cleanup_replaces_client_without_reconnecting_unconfigured_profile():
     svc = service()
     svc._running = True
+    svc.config = replace(
+        svc.config,
+        platform=replace(
+            svc.config.platform,
+            provisioned=True,
+            username="assigned-principal",
+            password="assigned-secret",
+            assigned_d2p_topic="tenant-a/device/d2p",
+            assigned_p2d_topic="tenant-a/device/p2d",
+        ),
+    )
     old_client = svc.platform_client
     created = FakeClient()
     svc._create_platform_client = lambda _config: created
@@ -1494,7 +1505,7 @@ def test_webui_health_and_status_remain_available_while_platform_connecting(tmp_
         status, payload = _http_json(svc.http_server, "/status")
         assert status == 200
         assert payload["platformMqttConnected"] is False
-        assert payload["platformMqttStatus"] == "connecting"
+        assert payload["platformMqttStatus"] == "disconnected"
         assert "token" not in json.dumps(payload).lower()
     finally:
         svc.http_server.stop()
