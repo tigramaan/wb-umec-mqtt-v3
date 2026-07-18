@@ -42,10 +42,10 @@ class Client:
 
     def create_browser_session(self, _discovery, user_code):
         assert user_code == "ABCD-EFGH"
-        return BrowserSession("12345678-1234-4123-8123-123456789abc", "a" * 43)
+        return BrowserSession("12345678-1234-4123-8123-123456789abc", "a" * 43, "b" * 43, 300)
 
-    def exchange(self, _discovery, token, csr, key, browser_session_id=None):
-        self.exchanges.append((token, csr, key, browser_session_id))
+    def exchange(self, _discovery, token, csr, key, browser_session_id=None, browser_session_proof=None):
+        self.exchanges.append((token, csr, key, browser_session_id, browser_session_proof))
         if len(self.exchanges) == 1:
             raise ProvisioningHttpError("network", ambiguous=True)
         return ExchangeIdentity(
@@ -82,6 +82,7 @@ def test_slow_down_and_ambiguous_exchange_reuse_csr_and_idempotency(tmp_path):
     assert len(client.exchanges) == 2
     assert client.exchanges[0][1:] == client.exchanges[1][1:]
     assert client.exchanges[0][3] == "12345678-1234-4123-8123-123456789abc"
+    assert client.exchanges[0][4] == "b" * 43
     assert coordinator.public_status()["state"] == "mqtt_connecting"
     assert not (tmp_path / "pending.json").exists()
     assert "memory-token" not in "".join(

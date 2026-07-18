@@ -33,6 +33,8 @@ class DeviceAuthorization:
 class BrowserSession:
     session_id: str
     handle: str
+    write_token: str
+    expires_in: int
 
 
 class ProvisioningClient:
@@ -70,16 +72,24 @@ class ProvisioningClient:
 
     def create_browser_session(self, discovery: Discovery, user_code: str) -> BrowserSession:
         raw = self._json("POST", discovery.provisioning_api + "/browser-sessions", {"userCode": user_code})
-        if not isinstance(raw, dict) or set(raw) != {"sessionId", "handle", "expiresAt"}:
+        expected = {"sessionId", "handle", "writeToken", "expiresAt", "expiresIn"}
+        if not isinstance(raw, dict) or set(raw) != expected:
             raise ProvisioningHttpError("invalid_browser_session")
-        session_id, handle = raw.get("sessionId"), raw.get("handle")
-        if not isinstance(session_id, str) or not isinstance(handle, str) or len(handle) != 43:
+        session_id, handle, write_token = raw.get("sessionId"), raw.get("handle"), raw.get("writeToken")
+        if (not isinstance(session_id, str) or not isinstance(handle, str) or not isinstance(write_token, str)
+                or len(handle) != 43 or len(write_token) != 43 or handle == write_token
+                or raw.get("expiresIn") != 300 or not isinstance(raw.get("expiresAt"), str)):
             raise ProvisioningHttpError("invalid_browser_session")
-        return BrowserSession(session_id, handle)
+        return BrowserSession(session_id, handle, write_token, 300)
 
-    def exchange(self, discovery: Discovery, access_token: str, csr: str, idempotency_key: str, browser_session_id: str | None = None) -> ExchangeIdentity:
+    def exchange(self, discovery: Discovery, access_token: str, csr: str, idempotency_key: str,
+                 browser_session_id: str | None = None, browser_session_proof: str | None = None) -> ExchangeIdentity:
         body = {"csr": csr}
-        if browser_session_id: body["browserSessionId"] = browser_session_id
+        if bool(browser_session_id) != bool(browser_session_proof):
+            raise ProvisioningHttpError("invalid_browser_session")
+        if browser_session_id:
+            body["browserSessionId"] = browser_session_id
+            body["browserSessionProof"] = browser_session_proof
         raw = self._json("POST", discovery.exchange_url, body, {
             "Authorization": "Bearer " + access_token, "Idempotency-Key": idempotency_key,
         }, ambiguous=True)
