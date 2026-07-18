@@ -114,6 +114,8 @@ class UmecAgentService:
         self.stop_event = threading.Event()
         self.config_lock = threading.RLock()
         self.provisioning_store = ProvisioningStore(Path("/var/lib/wb-umec-mqtt-v3-agent/provisioning"))
+        if not config.platform.provisioned:
+            self.provisioning_store.import_unconfigured_device_id(config.platform.device_id)
         self.provisioning = ProvisioningCoordinator(self.provisioning_store, ProvisioningClient())
         self.self_revocation = SelfRevocationCoordinator(self.provisioning_store, SelfRevocationClient())
         self.device_lifecycle = DeviceLifecycle(

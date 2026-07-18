@@ -89,3 +89,13 @@ def test_corrupt_reenrollment_handle_fails_closed_and_is_removed(tmp_path):
 
     assert store.reenrollment_device_id() is None
     assert not store.reenrollment_path.exists()
+
+
+def test_upgrade_imports_only_strict_server_assigned_unconfigured_device_id(tmp_path):
+    store = ProvisioningStore(tmp_path)
+
+    assert store.import_unconfigured_device_id("wb-controller") is False
+    assert store.import_unconfigured_device_id("dev-0123456789abcdef0123456789abcdef") is True
+    assert store.reenrollment_device_id() == "dev-0123456789abcdef0123456789abcdef"
+    assert store.import_unconfigured_device_id("dev-fedcba9876543210fedcba9876543210") is False
+    assert store.reenrollment_device_id() == "dev-0123456789abcdef0123456789abcdef"

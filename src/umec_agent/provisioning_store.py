@@ -145,6 +145,18 @@ class ProvisioningStore:
             return None
         return payload["deviceId"]
 
+    def import_unconfigured_device_id(self, device_id: Any) -> bool:
+        if self.active.exists() or self.reenrollment_device_id() is not None:
+            return False
+        if not isinstance(device_id, str) or re.fullmatch(r"dev-[0-9a-f]{32}", device_id) is None:
+            return False
+        self._atomic_json(
+            self.reenrollment_path,
+            {"schema": "umec.device-reenrollment.v1", "deviceId": device_id},
+            0o600,
+        )
+        return True
+
     def save_decommission(self, pending: PendingDecommission) -> None:
         if not self._valid_decommission(pending):
             raise ValueError("decommission_journal_invalid")
