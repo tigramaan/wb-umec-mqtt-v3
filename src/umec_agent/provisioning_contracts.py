@@ -57,6 +57,8 @@ class ExchangeIdentity:
     profile_id: str = "mqtts-mtls"
     auth: str = "mtls"
     principal: str | None = None
+    username: str | None = None
+    password: str | None = None
 
 
 def normalize_origin(value: Any) -> str:
@@ -126,14 +128,14 @@ def parse_oidc(discovery: Discovery, raw: Any) -> OidcMetadata:
 
 
 def parse_exchange(raw: Any, discovery: Discovery) -> ExchangeIdentity:
-    allowed = {"schema", "status", "deviceId", "credentialGeneration", "mqtt", "certificate"}
-    required = {"schema", "status", "deviceId", "mqtt", "certificate"}
+    allowed = {"schema", "status", "deviceId", "credentialGeneration", "mqtt", "certificate", "password"}
+    required = {"schema", "status", "deviceId", "mqtt", "certificate", "password"}
     if not isinstance(raw, dict) or not required <= set(raw) or not set(raw) <= allowed:
         raise ContractError("invalid_exchange", "Exchange response shape is invalid")
     if raw["schema"] != EXCHANGE_SCHEMA or raw["status"] != "pending_inventory":
         raise ContractError("invalid_exchange", "Exchange response state is invalid")
-    mqtt, cert = raw["mqtt"], raw["certificate"]
-    if not isinstance(mqtt, dict) or not isinstance(cert, dict):
+    mqtt, cert, password = raw["mqtt"], raw["certificate"], raw["password"]
+    if not isinstance(mqtt, dict) or not isinstance(cert, dict) or not isinstance(password, dict):
         raise ContractError("invalid_exchange", "Exchange response sections are invalid")
     required_mqtt = {"profileId", "host", "port", "transport", "auth", "clientId", "tenantId", "deviceId", "principal", "d2pTopic", "p2dTopic"}
     allowed_mqtt = required_mqtt | {"path"}
@@ -149,6 +151,12 @@ def parse_exchange(raw: Any, discovery: Discovery) -> ExchangeIdentity:
     if mqtt.get("deviceId") != device_id:
         raise ContractError("invalid_exchange", "Assigned device identities disagree")
     principal = _bounded(mqtt["principal"], "principal")
+    if set(password) != {"username", "password"}:
+        raise ContractError("invalid_exchange", "Exchange password fields are invalid")
+    username = _bounded(password.get("username"), "password.username")
+    secret = _bounded(password.get("password"), "password.password", 4096)
+    if username != principal:
+        raise ContractError("invalid_exchange", "Assigned MQTT identities disagree")
     host = _bounded(mqtt["host"], "mqtt.host")
     if host.rstrip(".").lower() != discovery.mqtt_host.rstrip(".").lower():
         raise ContractError("cross_origin_exchange", "Returned MQTT host differs from discovery")
@@ -171,7 +179,7 @@ def parse_exchange(raw: Any, discovery: Discovery) -> ExchangeIdentity:
     return ExchangeIdentity(device_id, host, port, _bounded(mqtt["clientId"], "clientId"),
                             _bounded(mqtt["tenantId"], "tenantId"), d2p, p2d, certificate, ca,
                             _bounded(cert["serial"], "serial"), seconds, expires,
-                            generation, "mqtts-mtls", "mtls", principal)
+                            generation, "mqtts-mtls", "mtls", principal, username, secret)
 
 
 def _bounded(value: Any, field: str, limit: int = 255) -> str:

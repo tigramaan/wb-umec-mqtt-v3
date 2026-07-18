@@ -76,6 +76,9 @@ def identity():
         "serial-1",
         3600,
         "2030-01-01T00:00:00Z",
+        principal="new-tenant__new-device",
+        username="new-tenant__new-device",
+        password="generated-secret",
     )
 
 
@@ -132,7 +135,8 @@ def test_installed_identity_persists_profile_and_requests_restart(tmp_path):
         "provisioned": True,
     }
     assert secret["platform"]["username"] == "platform-user"
-    assert secret["platform"]["password"] == "platform-secret"
+    assert secret["platform"]["username"] == "new-tenant__new-device"
+    assert secret["platform"]["password"] == "generated-secret"
     assert stopped == [True]
 
 

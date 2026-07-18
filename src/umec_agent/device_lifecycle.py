@@ -139,12 +139,15 @@ class DeviceLifecycle:
                 "assigned_p2d_topic": connection["p2d_topic"],
                 "provisioned": True,
             }
+            secret = secret_config_payload(current)
+            secret["platform"]["username"] = connection["username"]
+            secret["platform"]["password"] = connection["password"]
             write_config_pair(
                 self.config_path,
                 public,
                 0o600,
                 self.secret_path,
-                secret_config_payload(current),
+                secret,
                 0o600,
             )
             if self.restart_requested is not None:
@@ -153,7 +156,9 @@ class DeviceLifecycle:
     def _active_connection(self) -> dict[str, Any]:
         path = self.store.active / "connection.json"
         payload = json.loads(path.read_text(encoding="utf-8"))
-        required = {"host", "port", "tenant_id", "device_id", "d2p_topic", "p2d_topic"}
+        required = {"host", "port", "tenant_id", "device_id", "d2p_topic", "p2d_topic", "username", "password"}
         if not isinstance(payload, dict) or not required <= set(payload):
+            raise ValueError("installed identity connection profile is invalid")
+        if payload["username"] != payload.get("principal") or not isinstance(payload["password"], str) or not payload["password"]:
             raise ValueError("installed identity connection profile is invalid")
         return payload

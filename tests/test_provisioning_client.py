@@ -71,4 +71,5 @@ def exchange_response():
             "caCertificatePem": "-----BEGIN CERTIFICATE-----\nQg==\n-----END CERTIFICATE-----\n",
             "serial": "01", "expiresInSeconds": 3600, "expiresAt": "2030-01-01T00:00:00Z",
         },
+        "password": {"username": "tenant-a__dev-1", "password": "generated-secret"},
     }
