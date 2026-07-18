@@ -134,7 +134,6 @@ def test_installed_identity_persists_profile_and_requests_restart(tmp_path):
         "assigned_p2d_topic": "new-tenant/new-device/p2d",
         "provisioned": True,
     }
-    assert secret["platform"]["username"] == "platform-user"
     assert secret["platform"]["username"] == "new-tenant__new-device"
     assert secret["platform"]["password"] == "generated-secret"
     assert stopped == [True]
