@@ -38,7 +38,11 @@ class ProvisioningCoordinator:
                  installed: Callable[[], None] | None = None) -> None:
         self.store, self.client, self.clock, self.sleeper = store, client or ProvisioningClient(), clock, sleeper
         self.installed = installed
-        self.status = ProvisioningStatus("connected" if store.active.exists() else "unconfigured")
+        if store.active.exists():
+            initial_state = "connected" if store.inventory_accepted() else "mqtt_connecting"
+        else:
+            initial_state = "unconfigured"
+        self.status = ProvisioningStatus(initial_state)
         self._lock, self._commit_lock, self._thread = threading.Lock(), threading.Lock(), None
         self._operation_id = 0
         pending = self.store.load_pending(self.clock())
@@ -74,6 +78,7 @@ class ProvisioningCoordinator:
         with self._lock:
             if self.status.state != "mqtt_connecting":
                 return
+            self.store.mark_inventory_accepted()
             self.status.state = "connected"
             self.status.error_code = None
 

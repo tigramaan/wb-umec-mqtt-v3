@@ -27,7 +27,7 @@ v3.
 3. Установить единственный пакет агента:
 
 ```bash
-apt install ./wb-umec-mqtt-v3-agent_0.6.1_all.deb
+apt install ./wb-umec-mqtt-v3-agent_0.6.2_all.deb
 ```
 
 4. Открыть `Интеграции → UMEC MQTT v3`, ввести только HTTPS-адрес платформы,

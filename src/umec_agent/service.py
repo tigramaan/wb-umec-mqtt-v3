@@ -41,6 +41,8 @@ from .protocol import (
 LOGGER = logging.getLogger("wb-umec-mqtt-v3-agent")
 LOCAL_TOPICS = ("/devices/+/controls/#", "/devices/+/meta/#")
 INITIAL_SNAPSHOT_SETTLE_SEC = 1.0
+INITIAL_INVENTORY_RETRY_SEC = 10.0
+MAX_INITIAL_INVENTORY_ATTEMPTS = 6
 STATE_DIAGNOSTICS_ENV = "WB_UMEC_STATE_DIAGNOSTICS"
 CONFIG_ERROR_EXIT_STATUS = 78
 PLATFORM_IDENTITY_REJECTED_REASON_CODES = {4, 5, 134, 135, 142}
@@ -77,6 +79,7 @@ class RuntimeState:
     last_state_module_ids: tuple[str, ...] = ()
     pending_requests: OrderedDict[int, "PendingPlatformRequest"] = field(default_factory=OrderedDict)
     initial_inventory_acked: bool = False
+    initial_inventory_attempts: int = 0
     local_identity_cleanup_scheduled: bool = False
 
 
@@ -116,6 +119,7 @@ class UmecAgentService:
         self.provisioning_store = ProvisioningStore(Path("/var/lib/wb-umec-mqtt-v3-agent/provisioning"))
         if not config.platform.provisioned:
             self.provisioning_store.import_unconfigured_device_id(config.platform.device_id)
+        self.state.initial_inventory_acked = self.provisioning_store.inventory_accepted()
         self.provisioning = ProvisioningCoordinator(self.provisioning_store, ProvisioningClient())
         self.self_revocation = SelfRevocationCoordinator(self.provisioning_store, SelfRevocationClient())
         self.device_lifecycle = DeviceLifecycle(
@@ -383,6 +387,8 @@ class UmecAgentService:
             return
         client.subscribe(self.config.p2d_topic, qos=1)
         with self.lock:
+            if not self.state.initial_inventory_acked:
+                self.state.initial_inventory_attempts = 0
             self._mark_inventory_dirty_locked()
             self._mark_state_dirty_locked(full=True)
         self._publish_due_messages(force_resync=True)
@@ -446,8 +452,8 @@ class UmecAgentService:
                 self.state.last_platform_acceptance = f"{acceptance}:{pending.kind}"
                 self.state.last_platform_acceptance_ts = self.state.last_platform_response_ts
             if pending is not None and pending.kind == "inventory" and self._platform_acceptance(response) == "accepted":
-                self.state.initial_inventory_acked = True
                 self.device_lifecycle.mark_connected()
+                self.state.initial_inventory_acked = True
         if missing:
             self._record_error(f"unmatched platform response id={response.response_id}")
 
@@ -507,6 +513,12 @@ class UmecAgentService:
                     force_resync
                     or self.state.inventory_dirty
                     or self.snapshot.inventory_dirty
+                    or (
+                        self.config.platform.provisioned
+                        and not self.state.initial_inventory_acked
+                        and self.state.initial_inventory_attempts < MAX_INITIAL_INVENTORY_ATTEMPTS
+                        and now - self.state.last_inventory_ts >= INITIAL_INVENTORY_RETRY_SEC
+                    )
                     or now - self.state.last_inventory_ts >= self.config.inventory_interval_sec
                 )
                 heartbeat_due = self.tracker.heartbeat_due(self.config, self.snapshot, now)
@@ -562,6 +574,8 @@ class UmecAgentService:
             return False
         with self.lock:
             self.state.last_inventory_ts = time.time()
+            if self.config.platform.provisioned and not self.state.initial_inventory_acked:
+                self.state.initial_inventory_attempts += 1
             if (
                 self.state.inventory_generation == inventory_generation
                 and self.snapshot.inventory_revision == snapshot_revision
@@ -861,6 +875,7 @@ class UmecAgentService:
                 )
                 self.state.pending_requests.clear()
                 self.state.initial_inventory_acked = False
+                self.state.initial_inventory_attempts = 0
                 new_platform_client = self.platform_client
         if new_platform_client is not None:
             if old_platform_client is not None:

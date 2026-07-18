@@ -806,6 +806,37 @@ def test_provisioned_profile_tracks_d2p_pending_until_response():
     assert svc.runtime_status()["d2pAckMode"] == 1
 
 
+def test_initial_inventory_retries_until_ack_with_bounded_attempts(monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(service_module.time, "time", lambda: clock[0])
+    svc = service(inventory_interval_sec=300, state_interval_sec=300)
+    svc.config = replace(svc.config, platform=replace(svc.config.platform, provisioned=True))
+    svc.state.inventory_dirty = False
+    svc.snapshot.mark_inventory_clean()
+    svc.state.last_inventory_ts = clock[0] - service_module.INITIAL_INVENTORY_RETRY_SEC
+
+    for attempt in range(service_module.MAX_INITIAL_INVENTORY_ATTEMPTS):
+        svc._publish_due_messages()
+        assert svc.state.initial_inventory_attempts == attempt + 1
+        clock[0] += service_module.INITIAL_INVENTORY_RETRY_SEC
+
+    published = len(svc.platform_client.published)
+    svc._publish_due_messages()
+    assert len(svc.platform_client.published) == published
+
+    inventory_id = next(
+        payload["id"]
+        for payload in reversed(platform_payloads(svc))
+        if payload["method"] == "inventory"
+    )
+    svc._on_platform_message(
+        None,
+        None,
+        SimpleNamespace(payload=json.dumps({"jsonrpc": "2.0", "id": inventory_id, "result": {"accepted": 1}}).encode()),
+    )
+    assert svc.state.initial_inventory_acked is True
+
+
 def test_pending_d2p_response_correlation_and_bounded_store():
     svc = service(max_pending_requests=2)
     svc._publish_d2p({"jsonrpc": "2.0", "id": 1, "method": "inventory", "params": {}}, kind="inventory")

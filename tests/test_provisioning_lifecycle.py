@@ -186,10 +186,24 @@ def test_restart_discards_valid_pending_grant(tmp_path):
 
 
 def test_inventory_ack_marks_only_mqtt_connecting_flow_connected(tmp_path):
-    coordinator = ProvisioningCoordinator(ProvisioningStore(tmp_path), Client())
+    store = ProvisioningStore(tmp_path)
+    key, _csr = store.prepare_key_and_csr()
+    identity = ExchangeIdentity(
+        "dev", "iot.example", 8883, "client", "tenant", "tenant/dev/d2p", "tenant/dev/p2d",
+        "-----BEGIN CERTIFICATE-----\nQQ==\n-----END CERTIFICATE-----\n",
+        "-----BEGIN CERTIFICATE-----\nQg==\n-----END CERTIFICATE-----\n",
+        "1", 60, "2030-01-01T00:00:00Z",
+    )
+    store.install(identity, key, "https://iot.example")
+    coordinator = ProvisioningCoordinator(store, Client())
+    assert coordinator.public_status()["state"] == "mqtt_connecting"
     coordinator.status.state = "mqtt_connecting"
     coordinator.mark_connected()
     assert coordinator.public_status()["state"] == "connected"
+    assert store.inventory_accepted() is True
+
+    restarted = ProvisioningCoordinator(store, Client())
+    assert restarted.public_status()["state"] == "connected"
 
     coordinator.status.state = "awaiting_user"
     coordinator.mark_connected()

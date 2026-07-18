@@ -38,6 +38,7 @@ class ProvisioningStore:
         self.reenrollment_path = root / "reenrollment.json"
         self.active = root / "active"
         self.candidate = root / "candidate"
+        self.inventory_accepted_path = self.active / "inventory-accepted.json"
 
     def save_pending(self, pending: PendingGrant) -> None:
         self._atomic_json(self.pending_path, {key: value for key, value in asdict(pending).items() if value is not None}, 0o600)
@@ -109,6 +110,36 @@ class ProvisioningStore:
         self.clear_pending()
         if self.active.exists():
             shutil.rmtree(self.active)
+
+    def mark_inventory_accepted(self) -> None:
+        generation = self._active_credential_generation()
+        self._atomic_json(
+            self.inventory_accepted_path,
+            {
+                "schema": "umec.device-inventory-accepted.v1",
+                "credentialGeneration": generation,
+            },
+            0o600,
+        )
+
+    def inventory_accepted(self) -> bool:
+        if not self.active.exists():
+            return False
+        try:
+            marker = json.loads(self.inventory_accepted_path.read_text(encoding="utf-8"))
+            generation = self._active_credential_generation()
+        except (FileNotFoundError, KeyError, TypeError, ValueError, json.JSONDecodeError):
+            self._remove_inventory_accepted_marker()
+            return False
+        valid = (
+            isinstance(marker, dict)
+            and set(marker) == {"schema", "credentialGeneration"}
+            and marker.get("schema") == "umec.device-inventory-accepted.v1"
+            and marker.get("credentialGeneration") == generation
+        )
+        if not valid:
+            self._remove_inventory_accepted_marker()
+        return valid
 
     def preserve_active_device_id(self) -> str | None:
         try:
@@ -210,6 +241,20 @@ class ProvisioningStore:
         try:
             self.reenrollment_path.unlink()
             self._fsync_dir(self.root)
+        except FileNotFoundError:
+            pass
+
+    def _active_credential_generation(self) -> int:
+        connection = json.loads((self.active / "connection.json").read_text(encoding="utf-8"))
+        generation = connection.get("credential_generation")
+        if not isinstance(generation, int) or generation < 1:
+            raise ValueError("active_identity_generation_invalid")
+        return generation
+
+    def _remove_inventory_accepted_marker(self) -> None:
+        try:
+            self.inventory_accepted_path.unlink()
+            self._fsync_dir(self.active)
         except FileNotFoundError:
             pass
 

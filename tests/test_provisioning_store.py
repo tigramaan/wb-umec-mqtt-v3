@@ -32,6 +32,23 @@ def test_p256_key_csr_and_atomic_identity_modes(tmp_path):
     assert "PRIVATE KEY" not in (store.active / "connection.json").read_text()
 
 
+def test_inventory_acceptance_marker_is_generation_scoped_and_private(tmp_path):
+    store = ProvisioningStore(tmp_path)
+    key, _csr = store.prepare_key_and_csr()
+    store.install(identity(), key, "https://iot.example")
+
+    assert store.inventory_accepted() is False
+    store.mark_inventory_accepted()
+    assert store.inventory_accepted() is True
+    assert stat.S_IMODE(store.inventory_accepted_path.stat().st_mode) == 0o600
+
+    marker = json.loads(store.inventory_accepted_path.read_text(encoding="utf-8"))
+    marker["credentialGeneration"] = 2
+    store.inventory_accepted_path.write_text(json.dumps(marker), encoding="utf-8")
+    assert store.inventory_accepted() is False
+    assert not store.inventory_accepted_path.exists()
+
+
 def test_failed_candidate_does_not_replace_active(tmp_path, monkeypatch):
     store = ProvisioningStore(tmp_path); store.install(identity(), b"old-key", "https://iot.example")
     old = (store.active / "private-key.pem").read_bytes()
