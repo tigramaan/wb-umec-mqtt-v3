@@ -539,6 +539,8 @@ class WirenBoardSnapshot:
 
     def _metadata_object(self, payload: bytes | str, topic: str) -> dict[str, Any]:
         text = payload.decode("utf-8", errors="replace") if isinstance(payload, bytes) else payload
+        if text.strip() == "":
+            return {}
         try:
             value = json.loads(text)
         except json.JSONDecodeError as exc:
@@ -551,6 +553,8 @@ class WirenBoardSnapshot:
         """Parse current JSON metadata and the legacy WB scalar control type."""
         text = payload.decode("utf-8", errors="replace") if isinstance(payload, bytes) else payload
         stripped = text.strip()
+        if stripped == "":
+            return {}
         try:
             value = json.loads(text)
         except json.JSONDecodeError as exc:

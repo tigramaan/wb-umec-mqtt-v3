@@ -133,6 +133,18 @@ def test_snapshot_accepts_retained_wb_scalar_control_metadata(scalar_type):
     assert summary["type"] == scalar_type.decode()
 
 
+def test_snapshot_ignores_empty_aggregate_metadata_reset():
+    snapshot = WirenBoardSnapshot()
+    topic = "/devices/hwmon/controls/Battery Temperature/meta"
+    snapshot.update_topic(topic, b'{"type":"temperature","readonly":true}')
+
+    assert snapshot.update_topic(topic, b"") is False
+    assert snapshot.devices["hwmon"].controls["Battery Temperature"].meta == {
+        "type": "temperature",
+        "readonly": True,
+    }
+
+
 def test_snapshot_rejects_malformed_json_control_metadata_without_data_loss():
     snapshot = WirenBoardSnapshot()
     topic = "/devices/wb-msw-v4_137/controls/Temperature/meta"
