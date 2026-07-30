@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://tigramaan.github.io/wb-umec-mqtt-v3/sitemap.xml

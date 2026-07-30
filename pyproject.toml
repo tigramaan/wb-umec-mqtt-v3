@@ -2,10 +2,18 @@
 name = "wb-umec-mqtt-v3-agent"
 version = "0.6.3"
 description = "WirenBoard UMEC MQTT v3 agent"
+readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.9"
 dependencies = [
   "paho-mqtt>=1.5.1",
   "cryptography>=3.3",
+]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
 ]
 
 [project.scripts]

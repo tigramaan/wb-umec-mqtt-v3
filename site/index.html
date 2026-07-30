@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Открытый агент для подключения Wiren Board к платформе UMEC через MQTT v3 и Device Flow.">
+  <meta name="theme-color" content="#09111f">
+  <link rel="canonical" href="https://tigramaan.github.io/wb-umec-mqtt-v3/">
+  <link rel="alternate" hreflang="ru" href="https://tigramaan.github.io/wb-umec-mqtt-v3/">
+  <link rel="alternate" hreflang="en" href="https://tigramaan.github.io/wb-umec-mqtt-v3/en/">
+  <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./assets/styles.css">
+  <title>WB UMEC MQTT v3 Agent</title>
+</head>
+<body>
+  <a class="skip-link" href="#content">Перейти к содержимому</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./" aria-label="WB UMEC MQTT v3 Agent — главная">
+        <span class="brand-mark" aria-hidden="true">W</span>
+        <span>WB <b>UMEC</b></span>
+      </a>
+      <nav class="nav" aria-label="Основная навигация">
+        <a href="#install">Установка</a>
+        <a href="#connect">Подключение</a>
+        <a href="#security">Безопасность</a>
+        <a href="https://github.com/tigramaan/wb-umec-mqtt-v3">GitHub</a>
+      </nav>
+      <a class="lang-link" href="./en/" lang="en" hreflang="en">EN</a>
+    </div>
+  </header>
+
+  <main id="content">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow"><span class="status-dot"></span> Open source · MIT · v0.6.3</div>
+          <h1>Wiren Board.<br><span>Данные в UMEC.</span><br>Без ручной магии.</h1>
+          <p class="hero-lead">Нативная интеграция подключает контроллер, устройства и каналы через стандартный Device Flow, а затем работает по защищённому MQTT v3 с mTLS.</p>
+          <div class="hero-actions">
+            <a class="button primary" href="https://github.com/tigramaan/wb-umec-mqtt-v3/releases/latest/download/wb-umec-mqtt-v3-agent_0.6.3_all.deb">Скачать .deb</a>
+            <a class="button secondary" href="#install">Как установить</a>
+          </div>
+          <p class="compatibility">Для Debian Bullseye · Python 3.9+ · wb-mqtt-homeui 2.238.6</p>
+        </div>
+
+        <div class="flow-card" aria-label="Схема подключения">
+          <div class="flow-head">
+            <span>Поток данных</span>
+            <span class="live-pill">защищено</span>
+          </div>
+          <div class="flow-node">
+            <span class="node-icon wb-icon" aria-hidden="true">WB</span>
+            <span><strong>Wiren Board</strong><small>локальный MQTT broker</small></span>
+            <span class="node-state">online</span>
+          </div>
+          <div class="flow-line"><span>inventory · state · commands</span></div>
+          <div class="flow-node">
+            <span class="node-icon agent-icon" aria-hidden="true">A</span>
+            <span><strong>UMEC Agent</strong><small>Device Flow + mTLS</small></span>
+            <span class="node-state">v3</span>
+          </div>
+          <div class="flow-line"><span>TLS MQTT / WebSocket</span></div>
+          <div class="flow-node">
+            <span class="node-icon cloud-icon" aria-hidden="true">U</span>
+            <span><strong>UMEC Platform</strong><small>один controller root</small></span>
+            <span class="node-state">accepted</span>
+          </div>
+          <div class="flow-foot">
+            <span><i></i> приватный ключ остаётся на контроллере</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="signal-strip" aria-label="Ключевые свойства">
+      <div class="container signal-grid">
+        <div><strong>Device Flow</strong><span>стандартное подключение</span></div>
+        <div><strong>mTLS</strong><span>identity устройства</span></div>
+        <div><strong>HomeUI</strong><span>нативный интерфейс</span></div>
+        <div><strong>MQTT v3</strong><span>inventory и commands</span></div>
+      </div>
+    </section>
+
+    <section class="section" id="install">
+      <div class="container">
+        <div class="section-heading">
+          <span class="section-kicker">01 / Установка</span>
+          <h2>Одна команда на контроллере</h2>
+          <p>Установщик проверяет точную совместимость HomeUI, загружает пакет из GitHub Release, сверяет SHA-256 и только после этого запускает apt.</p>
+        </div>
+
+        <div class="code-panel">
+          <div class="code-top">
+            <span>Wiren Board · shell</span>
+            <button class="copy-button" type="button" data-copy="curl -fsSL https://tigramaan.github.io/wb-umec-mqtt-v3/install.sh | sudo sh">Копировать</button>
+          </div>
+          <pre><code>curl -fsSL https://tigramaan.github.io/wb-umec-mqtt-v3/install.sh | sudo sh</code></pre>
+        </div>
+
+        <div class="install-grid">
+          <article class="info-card">
+            <span class="card-number">01</span>
+            <h3>Проверка окружения</h3>
+            <p>Скрипт останавливается до изменений, если контроллер или версия <code>wb-mqtt-homeui</code> не соответствуют контракту.</p>
+          </article>
+          <article class="info-card">
+            <span class="card-number">02</span>
+            <h3>Проверка пакета</h3>
+            <p>Имя файла и SHA-256 сверяются с опубликованным <code>SHA256SUMS</code>. Ошибка загрузки не маскируется.</p>
+          </article>
+          <article class="info-card">
+            <span class="card-number">03</span>
+            <h3>Атомарная установка</h3>
+            <p>Debian package устанавливает systemd service и native HomeUI extension без отдельного публичного web-порта.</p>
+          </article>
+        </div>
+
+        <p class="inline-note">Хотите проверить каждый шаг? <a href="https://github.com/tigramaan/wb-umec-mqtt-v3/blob/main/docs/guide.ru.md#4-ручная-установка-с-проверкой">Откройте ручную инструкцию</a> или сначала <a href="./install.sh">скачайте installer</a>.</p>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="connect">
+      <div class="container">
+        <div class="section-heading">
+          <span class="section-kicker">02 / Подключение</span>
+          <h2>Авторизация без передачи пароля устройству</h2>
+          <p>После установки всё выполняется в штатном Wiren Board HomeUI. Кто подтвердил Device Flow — тот становится владельцем подключённого контроллера.</p>
+        </div>
+
+        <ol class="steps">
+          <li><span>1</span><div><h3>Откройте интеграцию</h3><p><code>Интеграции → UMEC MQTT v3</code></p></div></li>
+          <li><span>2</span><div><h3>Укажите платформу</h3><p>Только HTTPS origin, например <code>https://iot.example.com</code>.</p></div></li>
+          <li><span>3</span><div><h3>Подтвердите короткий код</h3><p>Откройте показанную ссылку и войдите в нужную учётную запись.</p></div></li>
+          <li><span>4</span><div><h3>Выберите данные</h3><p>Опубликуйте нужные устройства и каналы, остальные останутся локальными.</p></div></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="section" id="security">
+      <div class="container security-grid">
+        <div class="section-heading">
+          <span class="section-kicker">03 / Security by contract</span>
+          <h2>Секреты не становятся интерфейсом</h2>
+          <p>Device code, OAuth tokens, CSR, MQTT credentials и private key не выводятся в журналы и не передаются через argv.</p>
+          <a class="text-link" href="https://github.com/tigramaan/wb-umec-mqtt-v3/blob/main/SECURITY.md">Политика безопасности →</a>
+        </div>
+        <div class="security-list">
+          <div><span aria-hidden="true">✓</span><p><strong>Ключ создаётся локально</strong>Private key не покидает Wiren Board.</p></div>
+          <div><span aria-hidden="true">✓</span><p><strong>Только secure transports</strong>TLS TCP MQTT или TLS WebSocket MQTT.</p></div>
+          <div><span aria-hidden="true">✓</span><p><strong>Root-only storage</strong>Secret config хранится с mode <code>0600</code>.</p></div>
+          <div><span aria-hidden="true">✓</span><p><strong>Fail-closed disconnect</strong>Identity удаляется после durable acceptance платформой.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section cta-section">
+      <div class="container cta-card">
+        <div>
+          <span class="section-kicker">Готово к установке</span>
+          <h2>Подключите Wiren Board к UMEC</h2>
+          <p>Исходный код открыт, пакет воспроизводим, лицензия MIT.</p>
+        </div>
+        <div class="cta-actions">
+          <a class="button primary" href="https://github.com/tigramaan/wb-umec-mqtt-v3/releases/latest">Открыть Release</a>
+          <a class="button secondary light" href="https://github.com/tigramaan/wb-umec-mqtt-v3">Исходный код</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div><strong>WB UMEC MQTT v3 Agent</strong><p>Открытая интеграция Wiren Board и UMEC.</p></div>
+      <div class="footer-links">
+        <a href="https://github.com/tigramaan/wb-umec-mqtt-v3/blob/main/docs/guide.ru.md">Документация</a>
+        <a href="https://github.com/tigramaan/wb-umec-mqtt-v3/releases">Releases</a>
+        <a href="https://github.com/tigramaan/wb-umec-mqtt-v3/blob/main/LICENSE">MIT License</a>
+        <a href="./en/" lang="en">English</a>
+      </div>
+    </div>
+  </footer>
+  <script src="./assets/site.js"></script>
+</body>
+</html>
