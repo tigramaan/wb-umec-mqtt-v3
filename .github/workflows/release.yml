@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing immutable release tag
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -11,11 +17,14 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - name: Checkout immutable tag
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+          ref: ${{ inputs.tag || github.ref_name }}
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
@@ -24,29 +33,32 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version="${RELEASE_TAG#v}"
           project_version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
           test "$version" = "$project_version"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "${RELEASE_TAG}^{commit}")"
           git diff --exit-code
       - name: Build reproducible Debian release
-        run: python tools/release.py --revision "$GITHUB_SHA" --output-dir dist/release
+        run: python tools/release.py --revision "$RELEASE_TAG" --output-dir dist/release
       - name: Validate release artifacts
         shell: bash
         run: |
           set -euo pipefail
           cd dist/release
           sha256sum --check SHA256SUMS
-          dpkg-deb --info "wb-umec-mqtt-v3-agent_${GITHUB_REF_NAME#v}_all.deb"
-          dpkg-deb --contents "wb-umec-mqtt-v3-agent_${GITHUB_REF_NAME#v}_all.deb" |
-            grep -F "./usr/share/doc/wb-umec-mqtt-v3-agent/copyright"
+          package="wb-umec-mqtt-v3-agent_${RELEASE_TAG#v}_all.deb"
+          dpkg-deb --info "$package"
+          dpkg-deb --contents "$package" |
+            grep -F "usr/share/doc/wb-umec-mqtt-v3-agent/copyright"
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create "$RELEASE_TAG" \
             dist/release/* \
             --verify-tag \
-            --title "WB UMEC MQTT v3 Agent ${GITHUB_REF_NAME#v}" \
-            --notes-file "docs/releases/${GITHUB_REF_NAME}.md"
+            --title "WB UMEC MQTT v3 Agent ${RELEASE_TAG#v}" \
+            --notes-file "docs/releases/${RELEASE_TAG}.md"

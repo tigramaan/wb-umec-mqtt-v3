@@ -267,13 +267,24 @@ def enable_pages(client: GitHubClient, args: argparse.Namespace) -> dict:
 def dispatch(client: GitHubClient, args: argparse.Namespace) -> dict:
     workflow = urllib.parse.quote(args.workflow, safe="")
     path = f"{client.base}/actions/workflows/{workflow}/dispatches"
+    inputs = {}
+    for item in args.input:
+        key, separator, value = item.partition("=")
+        if not separator or not key or not value:
+            raise RuntimeError("workflow input must be KEY=VALUE")
+        if key in inputs:
+            raise RuntimeError(f"duplicate workflow input: {key}")
+        inputs[key] = value
     payload = {"ref": args.ref}
+    if inputs:
+        payload["inputs"] = inputs
     if not args.apply:
         return {
             "status": "DRY_RUN",
             "repository": client.repository,
             "workflow": args.workflow,
             "ref": args.ref,
+            "inputs": inputs,
         }
     status, body = client.request("POST", path, payload)
     checked(status, body, {204})
@@ -282,6 +293,7 @@ def dispatch(client: GitHubClient, args: argparse.Namespace) -> dict:
         "repository": client.repository,
         "workflow": args.workflow,
         "ref": args.ref,
+        "inputs": inputs,
     }
 
 
@@ -355,6 +367,7 @@ def parser() -> argparse.ArgumentParser:
     workflow_dispatch = commands.add_parser("dispatch")
     workflow_dispatch.add_argument("--workflow", required=True)
     workflow_dispatch.add_argument("--ref", default="main")
+    workflow_dispatch.add_argument("--input", action="append", default=[])
     workflow_dispatch.add_argument("--apply", action="store_true")
 
     workflow_runs = commands.add_parser("runs")
