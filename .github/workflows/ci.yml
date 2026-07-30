@@ -22,4 +22,6 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install --disable-pip-version-check -e . pytest
       - name: Run test suite
+        env:
+          CHROMIUM: /usr/bin/google-chrome
         run: python -m pytest -q

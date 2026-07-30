@@ -8,8 +8,10 @@ import pytest
 
 def test_homeui_behavior_in_real_chromium_dom():
     candidates = [
-        shutil.which("chromium"),
         os.environ.get("CHROMIUM"),
+        shutil.which("google-chrome"),
+        shutil.which("google-chrome-stable"),
+        shutil.which("chromium"),
         "/opt/dev-tools/bin/chromium",
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",

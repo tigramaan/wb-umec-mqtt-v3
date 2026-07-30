@@ -15,6 +15,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -23,6 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 
@@ -110,6 +112,40 @@ class GitHubClient:
             except json.JSONDecodeError:
                 detail = {"message": f"HTTP {error.code}"}
             return error.code, detail
+
+    def download_job_log(self, job_id: int) -> bytes:
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        request = urllib.request.Request(
+            f"{API}{self.base}/actions/jobs/{job_id}/logs",
+            method="GET",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {self.token}",
+                "X-GitHub-Api-Version": "2022-11-28",
+                "User-Agent": "wb-umec-github-publisher",
+            },
+        )
+        opener = urllib.request.build_opener(NoRedirect)
+        try:
+            opener.open(request, timeout=30)
+        except urllib.error.HTTPError as error:
+            if error.code != 302:
+                raise RuntimeError(f"GitHub job log HTTP {error.code}") from error
+            location = error.headers.get("Location")
+        else:
+            raise RuntimeError("GitHub job log endpoint did not redirect")
+        if not location or not location.startswith("https://"):
+            raise RuntimeError("GitHub job log redirect is missing or unsafe")
+        unauthenticated = urllib.request.Request(
+            location,
+            method="GET",
+            headers={"User-Agent": "wb-umec-github-publisher"},
+        )
+        with urllib.request.urlopen(unauthenticated, timeout=60) as response:
+            return response.read()
 
     @property
     def base(self) -> str:
@@ -272,6 +308,21 @@ def runs(client: GitHubClient, args: argparse.Namespace) -> dict:
     }
 
 
+def job_log(client: GitHubClient, args: argparse.Namespace) -> dict:
+    destination = args.output.resolve()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    payload = client.download_job_log(args.job_id)
+    destination.write_bytes(payload)
+    return {
+        "status": "DOWNLOADED",
+        "job_id": args.job_id,
+        "output": str(destination),
+        "size": len(payload),
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "credential_values_logged": 0,
+    }
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser()
     root.add_argument(
@@ -309,6 +360,10 @@ def parser() -> argparse.ArgumentParser:
     workflow_runs = commands.add_parser("runs")
     workflow_runs.add_argument("--workflow", required=True)
     workflow_runs.add_argument("--limit", type=int, choices=range(1, 101), default=10)
+
+    log = commands.add_parser("job-log")
+    log.add_argument("--job-id", type=int, required=True)
+    log.add_argument("--output", type=Path, required=True)
     return root
 
 
@@ -321,6 +376,7 @@ def main() -> None:
         "enable-pages": lambda: enable_pages(client, args),
         "dispatch": lambda: dispatch(client, args),
         "runs": lambda: runs(client, args),
+        "job-log": lambda: job_log(client, args),
     }
     try:
         result = handlers[args.command]()
