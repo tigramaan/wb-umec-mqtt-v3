@@ -35,9 +35,11 @@ class ProvisioningCoordinator:
     """Single-operation controller; secrets are confined to the worker stack."""
     def __init__(self, store: ProvisioningStore, client: ProvisioningClient | None = None,
                  *, clock: Callable[[], float] = time.time, sleeper: Callable[[float], None] = time.sleep,
-                 installed: Callable[[], None] | None = None) -> None:
+                 installed: Callable[[], None] | None = None,
+                 hardware_identity_provider: Callable[[], dict[str, Any]]) -> None:
         self.store, self.client, self.clock, self.sleeper = store, client or ProvisioningClient(), clock, sleeper
         self.installed = installed
+        self.hardware_identity_provider = hardware_identity_provider
         if store.active.exists():
             initial_state = "connected" if store.inventory_accepted() else "mqtt_connecting"
         else:
@@ -97,6 +99,7 @@ class ProvisioningCoordinator:
     def _run(self, origin: str, operation_id: int) -> None:
         access_token = None
         try:
+            hardware_identity = self.hardware_identity_provider()
             discovery, oidc = self.client.discover(origin)
             if not self._is_current(operation_id): return
             auth = self.client.authorize(oidc)
@@ -135,6 +138,7 @@ class ProvisioningCoordinator:
                     identity = self.client.exchange(
                         discovery, access_token, csr, idempotency_key,
                         browser.session_id, browser.write_token,
+                        hardware_identity=hardware_identity,
                         device_id=reenrollment_device_id,
                     )
                     break

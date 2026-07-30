@@ -19,7 +19,7 @@ except ImportError as exc:  # pragma: no cover - startup guard
     raise SystemExit("python3-paho-mqtt is required") from exc
 
 from .commands import CommandError, P2dAction, PlatformResponse, parse_platform_payload
-from .controller_identity import read_controller_display_name
+from .controller_identity import read_controller_display_name, read_controller_hardware_identity
 from .config import DEFAULT_CONFIG_PATH, DEFAULT_SECRET_PATH, AgentConfig, load_config, validate_mtls_file
 from .device_lifecycle import DeviceLifecycle
 from .provisioning import ProvisioningCoordinator
@@ -120,7 +120,11 @@ class UmecAgentService:
         if not config.platform.provisioned:
             self.provisioning_store.import_unconfigured_device_id(config.platform.device_id)
         self.state.initial_inventory_acked = self.provisioning_store.inventory_accepted()
-        self.provisioning = ProvisioningCoordinator(self.provisioning_store, ProvisioningClient())
+        self.provisioning = ProvisioningCoordinator(
+            self.provisioning_store,
+            ProvisioningClient(),
+            hardware_identity_provider=read_controller_hardware_identity,
+        )
         self.self_revocation = SelfRevocationCoordinator(self.provisioning_store, SelfRevocationClient())
         self.device_lifecycle = DeviceLifecycle(
             provisioning=self.provisioning,

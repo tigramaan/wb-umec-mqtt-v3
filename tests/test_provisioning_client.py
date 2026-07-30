@@ -4,6 +4,15 @@ from umec_agent.provisioning_client import ProvisioningClient, ProvisioningHttpE
 from umec_agent.provisioning_contracts import Discovery
 
 
+HARDWARE_IDENTITY = {
+    "schema": "umec.hardware-identity",
+    "version": 1,
+    "product": "wirenboard",
+    "model": "wb8",
+    "hardwareId": "AW4OTJO3",
+}
+
+
 class Client(ProvisioningClient):
     def __init__(self, responses):
         self.responses = list(responses)
@@ -38,16 +47,25 @@ def test_browser_session_requires_independent_read_write_capabilities_and_exact_
 def test_exchange_sends_paired_browser_proof_and_rejects_partial_pair():
     client = Client([exchange_response()])
     client.exchange(discovery(), "access-token", "csr", "request-key",
-                    "12345678-1234-4123-8123-123456789abc", "b" * 43)
+                    "12345678-1234-4123-8123-123456789abc", "b" * 43,
+                    hardware_identity=HARDWARE_IDENTITY)
     body = client.calls[0][2]
     assert body == {
         "csr": "csr",
+        "hardwareIdentity": HARDWARE_IDENTITY,
         "browserSessionId": "12345678-1234-4123-8123-123456789abc",
         "browserSessionProof": "b" * 43,
     }
     assert client.calls[0][4] is True
     with pytest.raises(ProvisioningHttpError, match="invalid_browser_session"):
-        client.exchange(discovery(), "access-token", "csr", "request-key", "session-only")
+        client.exchange(
+            discovery(),
+            "access-token",
+            "csr",
+            "request-key",
+            "session-only",
+            hardware_identity=HARDWARE_IDENTITY,
+        )
 
 
 def test_exchange_sends_only_valid_server_assigned_reenrollment_device_id():
@@ -60,6 +78,7 @@ def test_exchange_sends_only_valid_server_assigned_reenrollment_device_id():
         "request-key",
         "12345678-1234-4123-8123-123456789abc",
         "b" * 43,
+        hardware_identity=HARDWARE_IDENTITY,
         device_id="dev-0123456789abcdef",
     )
 
@@ -70,8 +89,24 @@ def test_exchange_sends_only_valid_server_assigned_reenrollment_device_id():
             "access-token",
             "csr",
             "request-key",
+            hardware_identity=HARDWARE_IDENTITY,
             device_id="bad/device",
         )
+
+
+def test_exchange_sends_required_canonical_wirenboard_hardware_identity():
+    client = Client([exchange_response()])
+    client.exchange(
+        discovery(),
+        "access-token",
+        "csr",
+        "request-key",
+        "12345678-1234-4123-8123-123456789abc",
+        "b" * 43,
+        hardware_identity=HARDWARE_IDENTITY,
+    )
+
+    assert client.calls[0][2]["hardwareIdentity"] == HARDWARE_IDENTITY
 
 
 def discovery():

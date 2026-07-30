@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import ipaddress
+import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -11,6 +13,8 @@ CLIENT_ID = "umec-mqtt-v3-device"
 SCOPE = "umec-device-provisioning"
 DISCOVERY_SCHEMA = "umec.iot.discovery.v1"
 EXCHANGE_SCHEMA = "umec.device-provisioning.exchange.v1"
+HARDWARE_IDENTITY_SCHEMA = "umec.hardware-identity"
+_HARDWARE_IDENTITY_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
 
 
 class ContractError(ValueError):
@@ -80,6 +84,21 @@ def normalize_origin(value: Any) -> str:
         host = host.encode("idna").decode("ascii")
     netloc = host if port in (None, 443) else f"{host}:{port}"
     return urlunsplit(("https", netloc, "", "", ""))
+
+
+def normalize_hardware_identity(value: Any) -> dict[str, Any]:
+    required = {"schema", "version", "product", "model", "hardwareId"}
+    if not isinstance(value, dict) or set(value) != required:
+        raise ContractError("invalid_hardware_identity", "Hardware identity shape is invalid")
+    if value.get("schema") != HARDWARE_IDENTITY_SCHEMA or value.get("version") != 1:
+        raise ContractError("invalid_hardware_identity", "Hardware identity schema is invalid")
+    return {
+        "schema": HARDWARE_IDENTITY_SCHEMA,
+        "version": 1,
+        "product": _hardware_identity_token(value.get("product"), 2, 64, lower=True),
+        "model": _hardware_identity_token(value.get("model"), 2, 64, lower=True),
+        "hardwareId": _hardware_identity_token(value.get("hardwareId"), 3, 256, lower=False),
+    }
 
 
 def _same_origin(url: Any, origin: str, field: str) -> str:
@@ -200,3 +219,12 @@ def _pem(value: Any, label: str) -> str:
     if not value.startswith(f"-----BEGIN {label}-----\n") or f"\n-----END {label}-----" not in value:
         raise ContractError("invalid_exchange", f"{label} PEM is invalid")
     return value
+
+
+def _hardware_identity_token(value: Any, minimum: int, maximum: int, *, lower: bool) -> str:
+    if not isinstance(value, str):
+        raise ContractError("invalid_hardware_identity", "Hardware identity token is invalid")
+    normalized = unicodedata.normalize("NFC", value).strip()
+    if not minimum <= len(normalized) <= maximum or _HARDWARE_IDENTITY_TOKEN.fullmatch(normalized) is None:
+        raise ContractError("invalid_hardware_identity", "Hardware identity token is invalid")
+    return normalized.lower() if lower else normalized

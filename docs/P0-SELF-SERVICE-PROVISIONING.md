@@ -29,3 +29,13 @@ per-device ACL isolation, root asset idempotency, audit/revocation, recovery and
 secret-redaction tests. Durable controller disconnect and package removal use
 the same certificate-authenticated server revocation saga; see
 `DEVICE-FLOW-SPEC.md`.
+
+## Physical identity contract
+
+The controller sends exactly one provisioning-only
+`umec.hardware-identity` v1 object for the `mqtts-mtls` exchange. Product and
+model are normalized bounded tokens; `hardwareId` comes from the Wiren Board
+vendor serial or, only when the serial is unavailable, from a
+controller-specific hostname. Generic and malformed fallbacks are rejected.
+The platform logical device ID remains server-assigned. Hardware ID values are
+not logged, rendered in HomeUI or copied into MQTT inventory.

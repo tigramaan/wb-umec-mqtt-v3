@@ -14,6 +14,14 @@ locally; identity installation uses fsync and atomic directory replacement. The
 installed profile records the verified platform origin and credential generation
 required by certificate-authenticated revocation.
 
+Before discovery the controller reads one physical identity from the Wiren Board
+release, serial and hostname files. The exchange sends the closed
+`umec.hardware-identity` v1 object with product `wirenboard`, a normalized model
+token and a vendor serial. A controller-specific hostname is the only fallback
+when no serial is available; generic or malformed values fail closed. The raw
+hardware ID is provisioning-only and is never used as the platform logical ID or
+written to logs.
+
 HomeUI provisioning endpoints are Unix-socket-only. GET status is available to
 authenticated HomeUI roles. Start, retry and disconnect require Administrator.
 Disconnect writes a private `requested` journal, signs the exact request with the
@@ -25,6 +33,7 @@ Stable error codes include `invalid_platform_url`, `invalid_discovery`,
 `cross_origin_discovery`, `invalid_oidc`, `tls_or_service_unavailable`,
 `authorization_pending`, `slow_down`, `access_denied`, `expired_token`,
 `not_authorized`, `invalid_exchange`, `cross_origin_exchange`,
+`hardware_identity_unavailable`, `invalid_hardware_identity`,
 `provisioning_failed`, `self_revocation_unavailable`, `self_revocation_denied`,
 `invalid_self_revocation_response`, and `local_identity_contract_invalid`.
 
@@ -33,6 +42,7 @@ Stable error codes include `invalid_platform_url`, `invalid_discovery`,
 | Requirement | Implementation | Verification |
 | --- | --- | --- |
 | HTTPS/same-platform discovery and OIDC | `provisioning_contracts.py` | `test_provisioning_contracts.py` |
+| Canonical physical Wiren Board identity in mTLS exchange | `controller_identity.py`, `provisioning_client.py` | `test_controller_identity.py`, `test_provisioning_client.py`, `test_provisioning_lifecycle.py` |
 | Device grant and one-time exchange | `provisioning_client.py`, `provisioning.py` | local mock tests; no production calls |
 | P-256 CSR, minimal pending state, atomic identity | `provisioning_store.py` | `test_provisioning_store.py` |
 | Exact topics and inventory-first gate | `config.py`, `service.py` | service/config regression suite |

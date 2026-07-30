@@ -1,6 +1,13 @@
 import pytest
 
-from umec_agent.provisioning_contracts import ContractError, normalize_origin, parse_discovery, parse_exchange, parse_oidc
+from umec_agent.provisioning_contracts import (
+    ContractError,
+    normalize_hardware_identity,
+    normalize_origin,
+    parse_discovery,
+    parse_exchange,
+    parse_oidc,
+)
 
 
 def discovery(origin="https://iot.example"):
@@ -24,6 +31,42 @@ def test_default_https_port_is_normalized_and_contracts_are_same_origin():
         "token_endpoint":"https://iot.example/auth/realms/main/protocol/openid-connect/token"})
     assert parsed.exchange_url.endswith("/api/v1/device-provisioning/exchange")
     assert oidc.token_endpoint.startswith("https://iot.example/")
+
+
+def test_hardware_identity_is_closed_normalized_and_preserves_physical_id_case():
+    assert normalize_hardware_identity({
+        "schema": "umec.hardware-identity",
+        "version": 1,
+        "product": "WirenBoard",
+        "model": "WB8",
+        "hardwareId": "AW4OTJO3",
+    }) == {
+        "schema": "umec.hardware-identity",
+        "version": 1,
+        "product": "wirenboard",
+        "model": "wb8",
+        "hardwareId": "AW4OTJO3",
+    }
+
+
+@pytest.mark.parametrize("change", [
+    {"extra": True},
+    {"hardwareId": "bad/id"},
+    {"hardwareId": ""},
+    {"model": "bad model"},
+    {"version": 2},
+])
+def test_hardware_identity_rejects_invalid_or_open_shape(change):
+    value = {
+        "schema": "umec.hardware-identity",
+        "version": 1,
+        "product": "wirenboard",
+        "model": "wb8",
+        "hardwareId": "AW4OTJO3",
+    }
+    value.update(change)
+    with pytest.raises(ContractError, match="Hardware identity"):
+        normalize_hardware_identity(value)
 
 
 def test_discovery_rejects_cross_origin_and_wrong_exact_api():

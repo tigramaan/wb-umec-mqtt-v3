@@ -9,7 +9,17 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
-from .provisioning_contracts import CLIENT_ID, SCOPE, Discovery, ExchangeIdentity, OidcMetadata, parse_discovery, parse_exchange, parse_oidc
+from .provisioning_contracts import (
+    CLIENT_ID,
+    SCOPE,
+    Discovery,
+    ExchangeIdentity,
+    OidcMetadata,
+    normalize_hardware_identity,
+    parse_discovery,
+    parse_exchange,
+    parse_oidc,
+)
 
 
 DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
@@ -85,8 +95,8 @@ class ProvisioningClient:
 
     def exchange(self, discovery: Discovery, access_token: str, csr: str, idempotency_key: str,
                  browser_session_id: str | None = None, browser_session_proof: str | None = None,
-                 *, device_id: str | None = None) -> ExchangeIdentity:
-        body = {"csr": csr}
+                 *, hardware_identity: dict[str, Any], device_id: str | None = None) -> ExchangeIdentity:
+        body = {"csr": csr, "hardwareIdentity": normalize_hardware_identity(hardware_identity)}
         if bool(browser_session_id) != bool(browser_session_proof):
             raise ProvisioningHttpError("invalid_browser_session")
         if browser_session_id:

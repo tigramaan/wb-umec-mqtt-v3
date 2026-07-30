@@ -7,6 +7,15 @@ from umec_agent.provisioning_contracts import Discovery, ExchangeIdentity, OidcM
 from umec_agent.provisioning_store import ProvisioningStore
 
 
+HARDWARE_IDENTITY = {
+    "schema": "umec.hardware-identity",
+    "version": 1,
+    "product": "wirenboard",
+    "model": "wb8",
+    "hardwareId": "AW4OTJO3",
+}
+
+
 class Client:
     def __init__(self):
         self.polls = 0
@@ -45,8 +54,10 @@ class Client:
         return BrowserSession("12345678-1234-4123-8123-123456789abc", "a" * 43, "b" * 43, 300)
 
     def exchange(self, _discovery, token, csr, key, browser_session_id=None, browser_session_proof=None,
-                 *, device_id=None):
-        self.exchanges.append((token, csr, key, browser_session_id, browser_session_proof, device_id))
+                 *, hardware_identity, device_id=None):
+        self.exchanges.append(
+            (token, csr, key, browser_session_id, browser_session_proof, device_id, hardware_identity)
+        )
         if len(self.exchanges) == 1:
             raise ProvisioningHttpError("network", ambiguous=True)
         return ExchangeIdentity(
@@ -77,6 +88,7 @@ def test_slow_down_and_ambiguous_exchange_reuse_csr_and_idempotency(tmp_path):
         client,
         clock=lambda: 0,
         sleeper=sleeps.append,
+        hardware_identity_provider=lambda: HARDWARE_IDENTITY,
     )
     run_current(coordinator, "https://iot.example")
     assert sleeps == [1, 6, 1]
@@ -85,6 +97,7 @@ def test_slow_down_and_ambiguous_exchange_reuse_csr_and_idempotency(tmp_path):
     assert client.exchanges[0][3] == "12345678-1234-4123-8123-123456789abc"
     assert client.exchanges[0][4] == "b" * 43
     assert client.exchanges[0][5] is None
+    assert client.exchanges[0][6] == HARDWARE_IDENTITY
     assert coordinator.public_status()["state"] == "mqtt_connecting"
     assert not (tmp_path / "pending.json").exists()
     assert "memory-token" not in "".join(
@@ -100,6 +113,7 @@ def test_denied_is_terminal_and_clears_pending(tmp_path):
         client,
         clock=lambda: 0,
         sleeper=lambda _: None,
+        hardware_identity_provider=lambda: HARDWARE_IDENTITY,
     )
     run_current(coordinator, "https://iot.example")
     assert coordinator.public_status()["errorCode"] == "access_denied"
@@ -121,6 +135,7 @@ def test_reset_cancels_in_progress_device_flow(tmp_path):
         client,
         clock=lambda: 0,
         sleeper=sleeper,
+        hardware_identity_provider=lambda: HARDWARE_IDENTITY,
     )
     status = coordinator.start("https://iot.example")
     assert status["state"] == "discovering"
@@ -146,7 +161,13 @@ def test_reset_serializes_with_identity_install_and_wins_final_state(tmp_path):
             super().install(identity, key_pem, platform_origin)
 
     store = BlockingStore(tmp_path)
-    coordinator = ProvisioningCoordinator(store, Client(), clock=lambda: 0, sleeper=lambda _: None)
+    coordinator = ProvisioningCoordinator(
+        store,
+        Client(),
+        clock=lambda: 0,
+        sleeper=lambda _: None,
+        hardware_identity_provider=lambda: HARDWARE_IDENTITY,
+    )
     coordinator.start("https://iot.example")
     assert install_entered.wait(2)
 
@@ -180,7 +201,12 @@ def test_restart_discards_valid_pending_grant(tmp_path):
         encoding="utf-8",
     )
 
-    ProvisioningCoordinator(ProvisioningStore(tmp_path), Client(), clock=lambda: 10)
+    ProvisioningCoordinator(
+        ProvisioningStore(tmp_path),
+        Client(),
+        clock=lambda: 10,
+        hardware_identity_provider=lambda: HARDWARE_IDENTITY,
+    )
 
     assert not pending_path.exists()
 
@@ -195,14 +221,22 @@ def test_inventory_ack_marks_only_mqtt_connecting_flow_connected(tmp_path):
         "1", 60, "2030-01-01T00:00:00Z",
     )
     store.install(identity, key, "https://iot.example")
-    coordinator = ProvisioningCoordinator(store, Client())
+    coordinator = ProvisioningCoordinator(
+        store,
+        Client(),
+        hardware_identity_provider=lambda: HARDWARE_IDENTITY,
+    )
     assert coordinator.public_status()["state"] == "mqtt_connecting"
     coordinator.status.state = "mqtt_connecting"
     coordinator.mark_connected()
     assert coordinator.public_status()["state"] == "connected"
     assert store.inventory_accepted() is True
 
-    restarted = ProvisioningCoordinator(store, Client())
+    restarted = ProvisioningCoordinator(
+        store,
+        Client(),
+        hardware_identity_provider=lambda: HARDWARE_IDENTITY,
+    )
     assert restarted.public_status()["state"] == "connected"
 
     coordinator.status.state = "awaiting_user"
@@ -218,7 +252,13 @@ def test_revoked_controller_reuses_stable_device_id_on_next_exchange(tmp_path):
         {"schema": "umec.device-reenrollment.v1", "deviceId": "dev-stable-1"},
         0o600,
     )
-    coordinator = ProvisioningCoordinator(store, client, clock=lambda: 0, sleeper=lambda _: None)
+    coordinator = ProvisioningCoordinator(
+        store,
+        client,
+        clock=lambda: 0,
+        sleeper=lambda _: None,
+        hardware_identity_provider=lambda: HARDWARE_IDENTITY,
+    )
 
     run_current(coordinator, "https://iot.example")
 
