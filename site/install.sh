@@ -1,10 +1,11 @@
 #!/bin/sh
 set -eu
 
-VERSION="${WB_UMEC_VERSION:-0.6.3}"
+VERSION="${WB_UMEC_VERSION:-0.6.4}"
 PACKAGE="wb-umec-mqtt-v3-agent_${VERSION}_all.deb"
 BASE_URL="https://github.com/tigramaan/wb-umec-mqtt-v3/releases/download/v${VERSION}"
-REQUIRED_HOMEUI_VERSION="2.238.6"
+MIN_HOMEUI_VERSION="2.248.1-wb104"
+NEXT_HOMEUI_VERSION="2.248.2~"
 
 fail() {
     printf 'ERROR: %s\n' "$*" >&2
@@ -19,13 +20,17 @@ case "$VERSION" in
     ''|*[!0-9.]*|.*|*..*|*.) fail "invalid WB_UMEC_VERSION" ;;
 esac
 
-for command in curl sha256sum awk grep dpkg-query apt-get mktemp; do
+for command in curl sha256sum awk grep dpkg dpkg-query apt-get mktemp; do
     command -v "$command" >/dev/null 2>&1 || fail "required command is missing: $command"
 done
 
+[ -r /etc/wb-release ] || fail "Wiren Board release metadata is missing"
+. /etc/wb-release
+[ "${RELEASE_NAME:-}" = wb-2609 ] && [ "${TARGET:-}" = wb8/trixie ] || fail "Wiren Board 8 on wb-2609 (Debian Trixie) is required"
 HOMEUI_VERSION="$(dpkg-query -W -f='${Version}' wb-mqtt-homeui 2>/dev/null || true)"
-if [ "$HOMEUI_VERSION" != "$REQUIRED_HOMEUI_VERSION" ]; then
-    fail "wb-mqtt-homeui ${REQUIRED_HOMEUI_VERSION} is required; installed: ${HOMEUI_VERSION:-not installed}"
+if ! dpkg --compare-versions "$HOMEUI_VERSION" ge "$MIN_HOMEUI_VERSION" ||
+   ! dpkg --compare-versions "$HOMEUI_VERSION" lt "$NEXT_HOMEUI_VERSION"; then
+    fail "HomeUI 2.248.1-wb104 or a newer 2.248.1 build is required; installed: ${HOMEUI_VERSION:-not installed}"
 fi
 
 WORKDIR="$(mktemp -d)"

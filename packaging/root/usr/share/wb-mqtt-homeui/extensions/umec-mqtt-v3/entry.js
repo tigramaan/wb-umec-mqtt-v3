@@ -709,4 +709,5 @@ function escapeHtml(value) {
   }[char]));
 }
 
+export {mount};
 export default UmecPage;

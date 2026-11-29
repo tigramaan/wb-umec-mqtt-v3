@@ -23,8 +23,9 @@ def test_clean_install_gate_verifies_extension_contract_after_boot():
     assert "systemctl is-enabled wb-umec-mqtt-v3-agent.service" in script
     assert "systemctl is-active wb-umec-mqtt-v3-agent.service" in script
     assert "nginx -t" in script
-    assert "/extensions/umec-mqtt-v3/entry.js" in script
-    assert "/api/extensions/umec-mqtt-v3/context" in script
+    assert "/umec-mqtt-v3/entry.js" in script
+    assert "/umec-mqtt-v3/api/context" in script
+    assert "X-Umec-Request: 1" in script
     assert "check-compatibility" in script
     assert "--unix-socket" not in script
 
@@ -38,17 +39,17 @@ def test_package_control_template_version_matches_project_source_of_truth():
     assert f"Version: {version}" in control
 
 
-def test_compatibility_requires_exact_homeui_contract_version(tmp_path):
+def test_compatibility_requires_stock_wb_2609_and_homeui_2_248_1(tmp_path):
     root = tmp_path / "root"
-    for relative in (
-        "usr/share/wb-mqtt-homeui/extensions.d",
-        "usr/share/wb-mqtt-homeui/extensions",
-    ):
-        (root / relative).mkdir(parents=True)
-    marker = root / "usr/share/wb-mqtt-homeui/extension-api-version"
-    marker.write_text("1\n", encoding="utf-8")
+    launcher = root / "usr/bin/wb-homeui-backend"
+    nginx_config = root / "usr/share/wb-mqtt-homeui/nginx/default.conf"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text("#!/bin/sh\n", encoding="utf-8")
+    launcher.chmod(0o755)
+    nginx_config.parent.mkdir(parents=True)
+    nginx_config.write_text("# HomeUI\n", encoding="utf-8")
     release = tmp_path / "wb-release"
-    release.write_text('RELEASE_NAME="wb-2606"\nTARGET="wb8/bullseye"\n', encoding="utf-8")
+    release.write_text('RELEASE_NAME="wb-2609"\nTARGET="wb8/trixie"\n', encoding="utf-8")
     script = ROOT / "packaging/root/usr/lib/wb-umec-mqtt-v3-agent/check-compatibility"
 
     def run(version):
@@ -59,9 +60,13 @@ def test_compatibility_requires_exact_homeui_contract_version(tmp_path):
             env={**os.environ, "WB_RELEASE_FILE": str(release), "WB_COMPAT_ROOT": str(root), "WB_HOMEUI_VERSION": version},
         )
 
-    assert run("2.238.6").returncode == 0
-    assert run("2.238.3").returncode == 78
-    assert run("2.238.5").returncode == 78
-    assert run("2.238.7").returncode == 78
-    marker.write_text("2\n", encoding="utf-8")
+    assert run("2.248.1-wb104").returncode == 0
+    assert run("2.248.1-wb105").returncode == 0
+    assert run("2.248.1-wb103").returncode == 78
+    assert run("2.248.2").returncode == 78
     assert run("2.238.6").returncode == 78
+    release.write_text('RELEASE_NAME="wb-2606"\nTARGET="wb8/bullseye"\n', encoding="utf-8")
+    assert run("2.248.1-wb104").returncode == 78
+    release.write_text('RELEASE_NAME="wb-2609"\nTARGET="wb8/trixie"\n', encoding="utf-8")
+    nginx_config.unlink()
+    assert run("2.248.1-wb104").returncode == 78

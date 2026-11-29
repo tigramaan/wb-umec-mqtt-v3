@@ -126,7 +126,7 @@ def _run_postinst(
 ):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    commands = ["adduser", "deb-systemd-helper", "deb-systemd-invoke", "getent", "rm"]
+    commands = ["adduser", "deb-systemd-helper", "deb-systemd-invoke", "getent", "nginx", "rm"]
     if systemctl:
         commands.append("systemctl")
     for name in commands:
@@ -275,12 +275,15 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "lib/systemd/system/wb-umec-mqtt-v3-agent.service" in data_members
     assert data_members["usr/lib/wb-umec-mqtt-v3-agent/check-compatibility"].mode == 0o755
     assert "etc/umec/wb-umec-mqtt-v3-agent.json.example" in data_members
-    assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json" in data_members
+    assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json" not in data_members
+    assert "usr/share/wb-mqtt-homeui/custom-menu/umec-mqtt-v3.json" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3-help.json" not in data_members
     assert "usr/share/wb-mqtt-homeui/custom-menu/umec-mqtt-v3-navigation.json" not in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/homeui-bridge.js" not in data_members
     assert "usr/share/wb-mqtt-homeui/nginx/includes/wb-umec-mqtt-v3-nginx.conf" not in data_members
-    assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/index.html" not in data_members
+    assert "usr/share/wb-mqtt-homeui/nginx/includes/umec-mqtt-v3.conf" in data_members
+    assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/index.html" in data_members
+    assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/app.js" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/entry.js" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/messages.js" in data_members
     assert "usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3/styles.js" in data_members
@@ -321,7 +324,8 @@ def test_debian_package_content_modes_version_and_reproducibility(tmp_path):
     assert "python3-cryptography" in control_text
     dependencies = re.search(r"^Depends: (.+)$", control_text, re.MULTILINE).group(1).split(", ")
     assert [dependency for dependency in dependencies if dependency.startswith("wb-")] == [
-        "wb-mqtt-homeui (= 2.238.6)"
+        "wb-mqtt-homeui (>= 2.248.1-wb104)",
+        "wb-mqtt-homeui (<< 2.248.2~)",
     ]
     assert "python3-paho-mqtt (>= 1.6)" not in control_text
     assert "python3-paho-mqtt (>= 2.0)" not in control_text
@@ -339,7 +343,6 @@ def test_postinst_first_install_enables_reloads_and_starts(tmp_path):
         "deb-systemd-helper <enable> <wb-umec-mqtt-v3-agent.service>",
         "systemctl <--system> <daemon-reload>",
         "deb-systemd-invoke <start> <wb-umec-mqtt-v3-agent.service>",
-        "deb-systemd-invoke <restart> <wb-homeui-backend.service>",
         "rm <-rf> </usr/lib/python3/dist-packages/umec_agent/__pycache__>",
     ]
 
@@ -359,16 +362,23 @@ def test_postinst_upgrade_reloads_and_restarts_enabled_service(tmp_path):
     assert "deb-systemd-helper <enable> <wb-umec-mqtt-v3-agent.service>" in commands
     assert "systemctl <--system> <daemon-reload>" in commands
     assert "deb-systemd-invoke <restart> <wb-umec-mqtt-v3-agent.service>" in commands
-    assert "deb-systemd-invoke <restart> <wb-homeui-backend.service>" in commands
+    assert "systemctl <reload> <nginx.service>" not in commands
     assert not any("<start>" in command for command in commands)
 
 
-def test_postinst_running_systemd_restarts_homeui_directly(tmp_path):
+def test_postinst_validates_and_reloads_nginx_on_running_systemd(tmp_path):
     result, commands = _run_postinst(tmp_path, "configure", "0.5.10", systemd_running="1")
 
     assert result.returncode == 0, result.stderr
-    assert "systemctl <restart> <wb-homeui-backend.service>" in commands
-    assert "deb-systemd-invoke <restart> <wb-homeui-backend.service>" not in commands
+    assert commands.index("nginx <-t>") < commands.index("systemctl <reload> <nginx.service>")
+    assert not any("wb-homeui-backend.service" in command for command in commands)
+
+
+def test_postinst_rejects_invalid_nginx_configuration_before_reload(tmp_path):
+    result, commands = _run_postinst(tmp_path, "configure", systemd_running="1", failures=("nginx",))
+    assert result.returncode != 0
+    assert "nginx <-t>" in commands
+    assert "systemctl <reload> <nginx.service>" not in commands
 
 
 def test_postinst_upgrade_preserves_disabled_or_masked_policy(tmp_path):
@@ -379,7 +389,6 @@ def test_postinst_upgrade_preserves_disabled_or_masked_policy(tmp_path):
     assert not any("<enable>" in command for command in commands)
     # deb-systemd-invoke applies policy-rc.d and skips a disabled/masked inactive unit.
     assert "deb-systemd-invoke <restart> <wb-umec-mqtt-v3-agent.service>" in commands
-    assert "deb-systemd-invoke <restart> <wb-homeui-backend.service>" in commands
 
 
 def test_postinst_without_systemctl_is_nonfatal_and_does_not_invoke_service(tmp_path):
@@ -402,7 +411,6 @@ def test_postinst_service_management_failures_are_nonfatal(tmp_path):
     assert "deb-systemd-helper <enable> <wb-umec-mqtt-v3-agent.service>" in commands
     assert "systemctl <--system> <daemon-reload>" in commands
     assert "deb-systemd-invoke <start> <wb-umec-mqtt-v3-agent.service>" in commands
-    assert "deb-systemd-invoke <restart> <wb-homeui-backend.service>" in commands
     assert commands[-1] == "rm <-rf> </usr/lib/python3/dist-packages/umec_agent/__pycache__>"
 
 
@@ -440,13 +448,14 @@ def test_prerm_upgrade_stops_but_does_not_disable_service(tmp_path):
     assert commands == ["deb-systemd-invoke <stop> <wb-umec-mqtt-v3-agent.service>"]
 
 
-def test_postrm_remove_refreshes_native_homeui_registry(tmp_path):
+def test_postrm_remove_reloads_nginx_without_the_removed_include(tmp_path):
     result, commands = _run_lifecycle_script(tmp_path, "postrm", "remove", systemd_running="1")
 
     assert result.returncode == 0, result.stderr
     assert commands == [
         "systemctl <daemon-reload>",
-        "systemctl <restart> <wb-homeui-backend.service>",
+        "nginx <-t>",
+        "systemctl <reload> <nginx.service>",
     ]
 
 
@@ -454,11 +463,12 @@ def test_postrm_purge_refreshes_stock_services_then_removes_identity(tmp_path):
     result, commands = _run_lifecycle_script(tmp_path, "postrm", "purge", systemd_running="1")
 
     assert result.returncode == 0, result.stderr
-    assert commands[:2] == [
+    assert commands[:3] == [
         "systemctl <daemon-reload>",
-        "systemctl <restart> <wb-homeui-backend.service>",
+        "nginx <-t>",
+        "systemctl <reload> <nginx.service>",
     ]
-    assert commands[2:] == [
+    assert commands[3:] == [
         "deb-systemd-helper <disable> <wb-umec-mqtt-v3-agent.service>",
         "rm <-rf> </var/lib/wb-umec-mqtt-v3-agent>",
         "rm <-f> </etc/umec/wb-umec-mqtt-v3-agent.json>",
@@ -478,7 +488,8 @@ def test_debian_package_apt_dependency_resolution(tmp_path):
 
     old = _simulate_apt_install(deb, fixtures / "old-homeui.Packages", tmp_path / "old")
     assert old.returncode != 0
-    assert "wb-mqtt-homeui (= 2.238.6)" in old.stdout + old.stderr
+    assert "wb-mqtt-homeui" in old.stdout + old.stderr
+    assert "2.248.1-wb104" in old.stdout + old.stderr
 
 
 def test_debian_package_systemd_entrypoint_runs_from_clean_extracted_tree(tmp_path):
@@ -492,7 +503,7 @@ def test_debian_package_systemd_entrypoint_runs_from_clean_extracted_tree(tmp_pa
     assert not (package_dir / ("http_" + "api.py")).exists()
 
     unit = (root / "lib/systemd/system/wb-umec-mqtt-v3-agent.service").read_text(encoding="utf-8")
-    exec_start = re.search(r"^ExecStart=(\S+)$", unit, re.MULTILINE).group(1)
+    exec_start = re.search(r"^ExecStart=(\S+) --stock-homeui$", unit, re.MULTILINE).group(1)
     packaged_launcher = root / exec_start.removeprefix("/")
     assert packaged_launcher.is_file()
     assert packaged_launcher.read_text(encoding="utf-8").splitlines()[-1] == (
@@ -511,14 +522,13 @@ def test_debian_package_systemd_entrypoint_runs_from_clean_extracted_tree(tmp_pa
     assert "Run UMEC MQTT v3 WirenBoard agent" in result.stdout
 
 
-def test_debian_package_wb8_bullseye_python39_syntax_and_import_smoke(tmp_path):
+def test_debian_package_python39_syntax_and_import_smoke(tmp_path):
     deb = _built_deb(tmp_path / "dist")
-    root = tmp_path / "bullseye-root"
+    root = tmp_path / "extracted-root"
     _extract_data_tree(deb, root)
     package_dir = root / "usr/lib/python3/dist-packages/umec_agent"
 
-    # CPython's feature_version checks the 3.9 grammar; this is a syntax gate,
-    # not an emulation of the WB8/Bullseye runtime.
+    # The source retains its Python 3.9 syntax floor independently of OS packaging.
     sources = sorted(package_dir.glob("*.py"))
     assert sources
     for source in sources:
@@ -565,12 +575,12 @@ def test_debian_package_excludes_removed_control_surface(tmp_path):
 
     assert not any(path in data_members for path in REMOVED_PACKAGE_PATHS)
     assert not any("/api/v1" in name or "/v1" in name for name in data_members)
-    manifest = json.loads(_control_member_text(
-        members["data.tar.gz"], "usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json"
+    menu = json.loads(_control_member_text(
+        members["data.tar.gz"], "usr/share/wb-mqtt-homeui/custom-menu/umec-mqtt-v3.json"
     ))
-    assert manifest["contract_version"] == 1
-    assert manifest["minimum_write_role"] == "admin"
-    assert manifest["socket"] == "/run/wb-umec-mqtt-v3-agent/homeui.sock"
+    assert menu[0]["children"][0]["url"] == "/umec-mqtt-v3/"
+    proxy = _control_member_text(members["data.tar.gz"], "usr/share/wb-mqtt-homeui/nginx/includes/umec-mqtt-v3.conf")
+    assert "unix:/run/wb-umec-mqtt-v3-agent/homeui.sock" in proxy
     lowered_control = control_text.lower()
     assert not any(term.lower() in lowered_control for term in REMOVED_METADATA_TERMS)
 

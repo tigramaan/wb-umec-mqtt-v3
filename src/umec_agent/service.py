@@ -22,6 +22,7 @@ from .commands import CommandError, P2dAction, PlatformResponse, parse_platform_
 from .controller_identity import read_controller_display_name, read_controller_hardware_identity
 from .config import DEFAULT_CONFIG_PATH, DEFAULT_SECRET_PATH, AgentConfig, load_config, validate_mtls_file
 from .device_lifecycle import DeviceLifecycle
+from .homeui_auth import StockHomeUiAuth
 from .provisioning import ProvisioningCoordinator
 from .provisioning_client import ProvisioningClient
 from .provisioning_store import ProvisioningStore
@@ -96,6 +97,7 @@ class UmecAgentService:
         *,
         config_path: Path = DEFAULT_CONFIG_PATH,
         secret_path: Path = DEFAULT_SECRET_PATH,
+        stock_homeui: StockHomeUiAuth | None = None,
     ) -> None:
         self.config = config
         self.controller_display_name = read_controller_display_name()
@@ -160,6 +162,7 @@ class UmecAgentService:
             controls_provider=self.control_summaries,
             config_updated=self._config_updated,
             device_lifecycle=self.device_lifecycle,
+            stock_homeui=stock_homeui,
             lock=self.config_lock,
         )
         self.device_lifecycle.config_updated = self._lifecycle_config_updated
@@ -924,6 +927,7 @@ def main() -> int:
     parser.add_argument("--config", default=None, help="Path to public JSON config")
     parser.add_argument("--secret", default=None, help="Path to secret JSON config")
     parser.add_argument("--log-level", default="INFO")
+    parser.add_argument("--stock-homeui", action="store_true", help="Authorize through the stock Wiren Board HomeUI backend")
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -935,7 +939,8 @@ def main() -> int:
     secret_path = Path(args.secret) if args.secret else DEFAULT_SECRET_PATH
     try:
         config = load_config(config_path, secret_path)
-        service = UmecAgentService(config, config_path=config_path, secret_path=secret_path)
+        stock_homeui = StockHomeUiAuth.for_nginx() if args.stock_homeui and config.web.enabled else None
+        service = UmecAgentService(config, config_path=config_path, secret_path=secret_path, stock_homeui=stock_homeui)
     except (OSError, TypeError, ValueError, ssl.SSLError) as exc:
         LOGGER.error("configuration/client startup failed: %s", exc)
         return CONFIG_ERROR_EXIT_STATUS

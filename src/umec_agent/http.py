@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from .config import AgentConfig, ControlPolicy, ControlPolicyEntry, ModulePolicy, redacted_config
 from .config_store import apply_config_update
 from .device_lifecycle import ConfigLockPort, DeviceLifecyclePort
+from .homeui_auth import HomeUiUnavailable, ROLES, StockHomeUiAuth, peer_uid
 from .self_revocation import SelfRevocationError
 
 
@@ -25,8 +26,12 @@ MAX_BODY_BYTES = 65536
 MAX_REQUEST_THREADS = 8
 REQUEST_BACKLOG = 16
 CONNECTION_TIMEOUT_SEC = 2.0
-ROLES = {"user", "operator", "admin"}
 EXTENSION_CONTRACT_VERSION = "1"
+STOCK_HOMEUI_API = {
+    "GET": {"/context", "/config", "/status", "/modules", "/provisioning-status"},
+    "POST": {"/controls/query", "/provisioning-start", "/provisioning-reset"},
+    "PUT": {"/config", "/modules", "/controls"},
+}
 
 
 class UmecHomeUiSocketServer:
@@ -42,6 +47,7 @@ class UmecHomeUiSocketServer:
         config_updated: Callable[[AgentConfig], None] | None = None,
         device_lifecycle: DeviceLifecyclePort | None = None,
         trusted_peer_uid: int = 0,
+        stock_homeui: StockHomeUiAuth | None = None,
         lock: ConfigLockPort | None = None,
     ) -> None:
         self.config = config
@@ -53,6 +59,7 @@ class UmecHomeUiSocketServer:
         self.config_updated = config_updated
         self.device_lifecycle = device_lifecycle
         self.trusted_peer_uid = trusted_peer_uid
+        self.stock_homeui = stock_homeui
         self._lock = lock or threading.RLock()
         self._httpd: BoundedUnixHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -75,6 +82,8 @@ class UmecHomeUiSocketServer:
             _prepare_socket_path(socket_path)
             self._httpd = BoundedUnixHTTPServer(str(socket_path), self._handler_class())
             self._httpd.timeout = 0.5
+            if self.stock_homeui is not None:
+                os.chown(socket_path, -1, self.stock_homeui.proxy_gid)
             os.chmod(socket_path, 0o660)
             self._thread = threading.Thread(
                 target=self._httpd.serve_forever,
@@ -249,12 +258,20 @@ class UmecHomeUiSocketServer:
                 self._send_error(HTTPStatus.METHOD_NOT_ALLOWED, "method_not_allowed", "Method not allowed")
 
             def _verified_role(self) -> str | None:
-                try:
-                    peer_uid = self.connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)[4:8]
-                    peer_uid = int.from_bytes(peer_uid, byteorder="little")
-                except (AttributeError, OSError):
-                    peer_uid = -1
-                if peer_uid != outer.trusted_peer_uid:
+                uid = peer_uid(self.connection)
+                if outer.stock_homeui is not None:
+                    if _path(self.path) not in STOCK_HOMEUI_API.get(self.command, ()):
+                        self._send_error(HTTPStatus.NOT_FOUND, "not_found", "Not found")
+                        return None
+                    try:
+                        role = outer.stock_homeui.role(uid, self.headers)
+                    except HomeUiUnavailable:
+                        self._send_error(HTTPStatus.SERVICE_UNAVAILABLE, "homeui_auth_unavailable", "HomeUI authentication is unavailable")
+                        return None
+                    if role is None:
+                        self._send_error(HTTPStatus.UNAUTHORIZED, "missing_homeui_context", "HomeUI session is required")
+                    return role
+                if uid != outer.trusted_peer_uid:
                     self._send_error(HTTPStatus.UNAUTHORIZED, "untrusted_homeui_peer", "Trusted HomeUI peer is required")
                     return None
                 if self.headers.get("X-Homeui-Extension-Id") != EXTENSION_ID:

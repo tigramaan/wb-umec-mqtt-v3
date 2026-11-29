@@ -10,5 +10,5 @@ systemctl is-enabled wb-umec-mqtt-v3-agent.service
 systemctl is-active wb-umec-mqtt-v3-agent.service
 nginx -t
 /usr/lib/wb-umec-mqtt-v3-agent/check-compatibility
-curl --fail --silent http://127.0.0.1/extensions/umec-mqtt-v3/entry.js >/dev/null
-curl --fail --silent http://127.0.0.1/api/extensions/umec-mqtt-v3/context >/dev/null
+curl --fail --silent http://127.0.0.1/umec-mqtt-v3/entry.js >/dev/null
+curl --fail --silent -H 'X-Umec-Request: 1' http://127.0.0.1/umec-mqtt-v3/api/context >/dev/null
