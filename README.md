@@ -4,7 +4,7 @@
 
 Open-source agent that connects a Wiren Board controller and its local MQTT devices to an UMEC platform using the UMEC MQTT Connector Protocol v3.
 
-- Native Wiren Board HomeUI integration
+- Wiren Board stock HomeUI integration
 - OAuth 2.0 Device Authorization Flow
 - mTLS platform connection
 - Selective publication of devices and controls
@@ -17,12 +17,12 @@ Open-source agent that connects a Wiren Board controller and its local MQTT devi
 
 ### Совместимость
 
-- Wiren Board с Debian Bullseye и Python 3.9+
-- `wb-mqtt-homeui` версии `2.238.6`
+- Wiren Board 8, релиз `wb-2609`, Debian 13 Trixie
+- Штатный `wb-mqtt-homeui` от `2.248.1-wb104` до конца ветки `2.248.1`
 - архитектура пакета: `all`
-- версия агента: `0.6.3`
+- версия агента: `0.6.4`
 
-Compatibility gate намеренно отклоняет другие версии `wb-mqtt-homeui`, даже если номер версии выше. Это защищает native extension contract от несовместимых изменений.
+Интеграция использует меню и авторизацию штатного HomeUI. Матрица пакета ограничена серией HomeUI `2.248.1` для `wb-2609`.
 
 ### Быстрая установка
 
@@ -32,7 +32,7 @@ Compatibility gate намеренно отклоняет другие верси
 curl -fsSL https://tigramaan.github.io/wb-umec-mqtt-v3/install.sh | sudo sh
 ```
 
-Скрипт проверяет модель окружения, точную версию HomeUI и SHA-256 пакета перед установкой. Для ручной установки с просмотром каждого шага используйте [подробную инструкцию на русском](docs/guide.ru.md).
+Скрипт проверяет выпуск контроллера, версию HomeUI и SHA-256 пакета перед установкой. Для ручной установки используйте [инструкцию на русском](docs/guide.ru.md).
 
 После установки:
 
@@ -66,12 +66,12 @@ The agent reads devices and controls from the local WB MQTT broker and publishes
 
 ### Compatibility
 
-- Wiren Board running Debian Bullseye and Python 3.9+
-- `wb-mqtt-homeui` version `2.238.6`
+- Wiren Board 8, `wb-2609`, Debian 13 Trixie
+- Stock `wb-mqtt-homeui` `2.248.1-wb104` or later within the `2.248.1` series
 - package architecture: `all`
-- agent version: `0.6.3`
+- agent version: `0.6.4`
 
-The compatibility gate intentionally rejects other `wb-mqtt-homeui` versions, including newer ones, to protect the native extension contract.
+The integration uses stock HomeUI menu and authentication. This package targets the HomeUI `2.248.1` series on `wb-2609`.
 
 ### Quick install
 
@@ -81,7 +81,7 @@ Run on the Wiren Board controller:
 curl -fsSL https://tigramaan.github.io/wb-umec-mqtt-v3/install.sh | sudo sh
 ```
 
-The installer checks the environment, the exact HomeUI version, and the package SHA-256 before installation. For a reviewable manual flow, use the [detailed English guide](docs/guide.en.md).
+The installer checks the controller release, the HomeUI version and the package SHA-256 before installation. For manual installation, use the [English guide](docs/guide.en.md).
 
 After installation:
 

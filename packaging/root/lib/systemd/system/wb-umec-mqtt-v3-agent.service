@@ -1,24 +1,26 @@
 [Unit]
 Description=UMEC MQTT v3 WirenBoard agent
-After=network-online.target mosquitto.service
+After=network-online.target mosquitto.service wb-homeui-backend.service
 Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/wb-umec-mqtt-v3-agent
+ExecStartPre=/usr/lib/wb-umec-mqtt-v3-agent/check-compatibility
+ExecStart=/usr/bin/wb-umec-mqtt-v3-agent --stock-homeui
 Restart=always
 RestartSec=5
 RestartPreventExitStatus=78
 User=wb-umec-mqtt-v3
 Group=wb-umec-mqtt-v3
-SupplementaryGroups=dialout
+SupplementaryGroups=dialout www-data
 StateDirectory=wb-umec-mqtt-v3-agent
 StateDirectoryMode=0700
 RuntimeDirectory=wb-umec-mqtt-v3-agent
-RuntimeDirectoryMode=0750
+RuntimeDirectoryMode=0711
 UMask=0007
 NoNewPrivileges=true
-PrivateTmp=true
+# The stock HomeUI auth service owns /tmp/wb-homeui.socket.
+PrivateTmp=false
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/etc/umec /var/lib/wb-umec-mqtt-v3-agent /run/wb-umec-mqtt-v3-agent

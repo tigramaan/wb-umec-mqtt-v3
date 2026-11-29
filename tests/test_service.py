@@ -364,7 +364,7 @@ def test_main_logs_client_construction_error_once_and_returns_config_status(monk
         lambda *_args, **_kwargs: (_ for _ in ()).throw(ValueError("invalid TLS profile")),
     )
     monkeypatch.setattr(service_module.argparse.ArgumentParser, "parse_args", lambda _self: SimpleNamespace(
-        config=None, secret=None, log_level="INFO",
+        config=None, secret=None, log_level="INFO", stock_homeui=False,
     ))
 
     with caplog.at_level("ERROR"):

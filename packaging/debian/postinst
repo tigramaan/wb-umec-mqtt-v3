@@ -2,7 +2,6 @@
 set -e
 
 unit=wb-umec-mqtt-v3-agent.service
-homeui_unit=wb-homeui-backend.service
 systemd_running=${WB_SYSTEMD_RUNNING:-auto}
 if [ "$systemd_running" = "auto" ]; then
   if [ -d /run/systemd/system ]; then systemd_running=1; else systemd_running=0; fi
@@ -46,6 +45,8 @@ if [ "$1" = "configure" ]; then
   if command -v systemctl >/dev/null 2>&1; then
     if [ "$systemd_running" = "1" ]; then
       systemctl --system daemon-reload >/dev/null
+      nginx -t
+      systemctl reload nginx.service >/dev/null
     else
       systemctl --system daemon-reload >/dev/null || true
     fi
@@ -59,12 +60,6 @@ if [ "$1" = "configure" ]; then
         deb-systemd-invoke "$action" "$unit" >/dev/null
       else
         deb-systemd-invoke "$action" "$unit" >/dev/null || true
-      fi
-      # HomeUI reloads the package-owned native extension registry and assets.
-      if [ "$systemd_running" = "1" ]; then
-        systemctl restart "$homeui_unit" >/dev/null
-      else
-        deb-systemd-invoke restart "$homeui_unit" >/dev/null || true
       fi
     fi
   fi

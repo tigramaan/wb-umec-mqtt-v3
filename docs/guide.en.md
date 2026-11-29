@@ -9,28 +9,28 @@ The agent connects a Wiren Board controller and selected local MQTT devices to a
 - reads inventory and state from the local WB MQTT broker;
 - publishes selected devices and controls through the UMEC MQTT Connector Protocol v3;
 - accepts authorized platform commands;
-- adds a native `Integrations → UMEC MQTT v3` section to Wiren Board HomeUI;
+- adds an `Integrations → UMEC MQTT v3` entry to stock Wiren Board HomeUI;
 - provisions the controller through OAuth 2.0 Device Authorization Flow;
 - uses the issued identity and mTLS for subsequent connections.
 
-The agent does not open a separate public HTTP port. HomeUI communicates with it through `/run/wb-umec-mqtt-v3-agent/homeui.sock`.
+The page opens on the standard HomeUI port at `/umec-mqtt-v3/`. Nginx talks to the agent through `/run/wb-umec-mqtt-v3-agent/homeui.sock`. User, Operator and Administrator roles can view the page. Administrator access is required to change settings.
 
 ## 2. Requirements
 
 | Component | Requirement |
 | --- | --- |
-| Controller | Wiren Board |
-| OS | Debian Bullseye |
-| Python | 3.9 or newer |
-| HomeUI | `wb-mqtt-homeui = 2.238.6` |
+| Controller | Wiren Board 8, `wb-2609` |
+| OS | Debian 13 Trixie |
+| HomeUI | Stock `wb-mqtt-homeui` `2.248.1-wb104` or later within `2.248.1` |
 | Privileges | root or `sudo` for installation |
 | Controller network | HTTPS and MQTT TLS access to the platform |
 
-The package intentionally depends on the exact `wb-mqtt-homeui` version. Do not use `--force-depends` or bypass the compatibility gate.
+Follow the [Wiren Board instructions](https://wiki.wirenboard.com/wiki/Wb-2609/en) for the Debian 13 update. Check the APT plan when moving from v0.6.3. Upgrading the package preserves the device profile. Removing the package triggers profile revocation.
 
 Pre-install check:
 
 ```bash
+cat /etc/wb-release
 dpkg-query -W -f='${Version}\n' wb-mqtt-homeui
 python3 --version
 ```
@@ -46,7 +46,7 @@ curl -fsSL https://tigramaan.github.io/wb-umec-mqtt-v3/install.sh | sudo sh
 The installer:
 
 1. checks required system commands;
-2. verifies the exact HomeUI version;
+2. verifies the controller release and HomeUI version;
 3. downloads the `.deb` and `SHA256SUMS` from GitHub Releases;
 4. verifies the package filename and SHA-256;
 5. installs the package with `apt-get`;
@@ -55,7 +55,7 @@ The installer:
 ## 4. Reviewable manual installation
 
 ```bash
-version=0.6.3
+version=0.6.4
 base="https://github.com/tigramaan/wb-umec-mqtt-v3/releases/download/v${version}"
 deb="wb-umec-mqtt-v3-agent_${version}_all.deb"
 

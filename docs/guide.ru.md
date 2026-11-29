@@ -9,28 +9,28 @@
 - читает inventory и state из локального WB MQTT broker;
 - публикует выбранные устройства и каналы по UMEC MQTT Connector Protocol v3;
 - принимает разрешённые команды платформы;
-- добавляет native-раздел `Интеграции → UMEC MQTT v3` в Wiren Board HomeUI;
+- добавляет пункт `Интеграции → UMEC MQTT v3` в штатном HomeUI;
 - подключает контроллер через OAuth 2.0 Device Authorization Flow;
 - использует выданную identity и mTLS для последующих соединений.
 
-Агент не открывает отдельный публичный HTTP-порт. HomeUI обращается к нему через Unix socket `/run/wb-umec-mqtt-v3-agent/homeui.sock`.
+Страница открывается на обычном порту HomeUI по пути `/umec-mqtt-v3/`. Nginx обращается к агенту через Unix-сокет `/run/wb-umec-mqtt-v3-agent/homeui.sock`. Просмотр доступен ролям «Пользователь», «Оператор» и «Администратор». Действия, которые меняют настройки, доступны администратору.
 
 ## 2. Требования
 
 | Компонент | Требование |
 | --- | --- |
-| Контроллер | Wiren Board |
-| ОС | Debian Bullseye |
-| Python | 3.9 или новее |
-| HomeUI | `wb-mqtt-homeui = 2.238.6` |
+| Контроллер | Wiren Board 8, `wb-2609` |
+| ОС | Debian 13 Trixie |
+| HomeUI | Штатный `wb-mqtt-homeui` от `2.248.1-wb104` в серии `2.248.1` |
 | Права | root или `sudo` для установки |
 | Сеть контроллера | HTTPS и MQTT TLS до платформы |
 
-Пакет намеренно зависит от точной версии `wb-mqtt-homeui`. Не используйте `--force-depends` и не отключайте compatibility gate.
+В `wb-2609` переход на Debian 13 выполняется по [инструкции Wiren Board](https://wiki.wirenboard.com/wiki/Wb-2609). При переходе с v0.6.3 проверьте план APT. Замена пакета в режиме обновления сохраняет профиль. Операция удаления запускает процедуру отзыва профиля.
 
 Проверка перед установкой:
 
 ```bash
+cat /etc/wb-release
 dpkg-query -W -f='${Version}\n' wb-mqtt-homeui
 python3 --version
 ```
@@ -46,7 +46,7 @@ curl -fsSL https://tigramaan.github.io/wb-umec-mqtt-v3/install.sh | sudo sh
 Установщик:
 
 1. проверит обязательные системные команды;
-2. проверит точную версию HomeUI;
+2. проверит выпуск контроллера и версию HomeUI;
 3. скачает `.deb` и `SHA256SUMS` из GitHub Release;
 4. проверит имя и SHA-256 пакета;
 5. установит пакет через `apt-get`;
@@ -55,7 +55,7 @@ curl -fsSL https://tigramaan.github.io/wb-umec-mqtt-v3/install.sh | sudo sh
 ## 4. Ручная установка с проверкой
 
 ```bash
-version=0.6.3
+version=0.6.4
 base="https://github.com/tigramaan/wb-umec-mqtt-v3/releases/download/v${version}"
 deb="wb-umec-mqtt-v3-agent_${version}_all.deb"
 

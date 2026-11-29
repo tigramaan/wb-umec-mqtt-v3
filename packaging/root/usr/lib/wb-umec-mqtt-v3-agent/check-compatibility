@@ -7,8 +7,8 @@ root=${WB_COMPAT_ROOT:-}
 
 [ -r "$release_file" ] || { echo "UMEC: missing WirenBoard release metadata: $release_file" >&2; exit 78; }
 . "$release_file"
-[ "${RELEASE_NAME:-}" = "wb-2606" ] || { echo "UMEC: unsupported WB release ${RELEASE_NAME:-unknown}; expected wb-2606" >&2; exit 78; }
-[ "${TARGET:-}" = "wb8/bullseye" ] || { echo "UMEC: unsupported WB target ${TARGET:-unknown}; expected wb8/bullseye" >&2; exit 78; }
+[ "${RELEASE_NAME:-}" = "wb-2609" ] || { echo "UMEC: unsupported WB release ${RELEASE_NAME:-unknown}; expected wb-2609" >&2; exit 78; }
+[ "${TARGET:-}" = "wb8/trixie" ] || { echo "UMEC: unsupported WB target ${TARGET:-unknown}; expected wb8/trixie" >&2; exit 78; }
 
 if [ -z "$homeui_version" ]; then
   command -v dpkg-query >/dev/null 2>&1 || { echo "UMEC: dpkg-query is unavailable" >&2; exit 78; }
@@ -16,19 +16,14 @@ if [ -z "$homeui_version" ]; then
     echo "UMEC: wb-mqtt-homeui is not installed" >&2; exit 78;
   }
 fi
-[ "$homeui_version" = "2.238.6" ] || {
-  echo "UMEC: wb-mqtt-homeui $homeui_version is incompatible; need exact extension contract package 2.238.6" >&2; exit 78;
+if ! dpkg --compare-versions "$homeui_version" ge '2.248.1-wb104' ||
+   ! dpkg --compare-versions "$homeui_version" lt '2.248.2~'; then
+  echo "UMEC: wb-mqtt-homeui $homeui_version is incompatible; need 2.248.1-wb104 or a newer 2.248.1 build" >&2
+  exit 78
+fi
+
+[ -x "$root/usr/bin/wb-homeui-backend" ] && [ -r "$root/usr/share/wb-mqtt-homeui/nginx/default.conf" ] || {
+  echo "UMEC: stock HomeUI backend and nginx configuration are required" >&2; exit 78;
 }
 
-for path in \
-  /usr/share/wb-mqtt-homeui/extensions.d \
-  /usr/share/wb-mqtt-homeui/extensions
-do
-  [ -d "$root$path" ] || { echo "UMEC: required HomeUI contract path is missing: $path" >&2; exit 78; }
-done
-
-contract_file="$root/usr/share/wb-mqtt-homeui/extension-api-version"
-[ -r "$contract_file" ] || { echo "UMEC: HomeUI extension contract marker is missing" >&2; exit 78; }
-[ "$(cat "$contract_file")" = "1" ] || { echo "UMEC: HomeUI extension contract v1 is required" >&2; exit 78; }
-
-echo "UMEC compatibility: wb-2606, $TARGET, HomeUI $homeui_version"
+echo "UMEC compatibility: wb-2609, $TARGET, HomeUI $homeui_version"

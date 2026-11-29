@@ -8,7 +8,8 @@ ENTRY = EXTENSION_DIR / "entry.js"
 MESSAGES = EXTENSION_DIR / "messages.js"
 UI_STATE = EXTENSION_DIR / "ui-state.js"
 STYLES = EXTENSION_DIR / "styles.js"
-EXTENSION_MANIFEST = Path("packaging/root/usr/share/wb-mqtt-homeui/extensions.d/umec-mqtt-v3.json")
+MENU = Path("packaging/root/usr/share/wb-mqtt-homeui/custom-menu/umec-mqtt-v3.json")
+PROXY = Path("packaging/root/usr/share/wb-mqtt-homeui/nginx/includes/umec-mqtt-v3.conf")
 
 
 def _text(path: Path) -> str:
@@ -23,20 +24,24 @@ def _catalog_keys(section: str) -> set[str]:
     return set(re.findall(r"^    ([a-zA-Z][a-zA-Z0-9]*):", section, re.MULTILINE))
 
 
-def test_homeui_native_versioned_extension_contract():
-    manifest = json.loads(EXTENSION_MANIFEST.read_text(encoding="utf-8"))
-    assert manifest["id"] == "umec-mqtt-v3"
-    assert manifest["route"] == "integrations/umec-mqtt-v3"
-    assert manifest["entry"] == "/extensions/umec-mqtt-v3/entry.js"
-    assert manifest["socket"] == "/run/wb-umec-mqtt-v3-agent/homeui.sock"
-    assert manifest["contract_version"] == 1
-    assert manifest["minimum_write_role"] == "admin"
-    assert {rule["method"] for rule in manifest["api"]} == {"GET", "POST", "PUT"}
+def test_homeui_stock_integration_is_linked_and_uses_an_authenticated_unix_api():
+    section, = json.loads(_text(MENU))
+    assert section["id"] == "integrations"
+    item, = section["children"]
+    assert (item["id"], item["url"], item["requiredRole"]) == ("umec-mqtt-v3", "/umec-mqtt-v3/", "user")
+    proxy = _text(PROXY)
+    assert "auth_request /auth/check;" in proxy
+    assert "proxy_pass_request_headers off;" in proxy
+    assert "unix:/run/wb-umec-mqtt-v3-agent/homeui.sock" in proxy
+    assert 'src="./app.js"' in _text(EXTENSION_DIR / "index.html")
+    assert '"X-Umec-Request": "1"' in _text(EXTENSION_DIR / "app.js")
 
 
 def test_homeui_bundle_is_package_owned_and_modular():
     assert {path.name for path in EXTENSION_DIR.iterdir() if path.is_file()} == {
         "entry.js",
+        "app.js",
+        "index.html",
         "messages.js",
         "styles.js",
         "ui-state.js",
@@ -46,7 +51,6 @@ def test_homeui_bundle_is_package_owned_and_modular():
     assert 'from "./styles.js"' in entry
     assert 'from "./ui-state.js"' in entry
     assert "export default UmecPage" in entry
-    assert not (EXTENSION_DIR / "index.html").exists()
     assert not (EXTENSION_DIR / "homeui-bridge.js").exists()
     assert not (EXTENSION_DIR / "help.js").exists()
 

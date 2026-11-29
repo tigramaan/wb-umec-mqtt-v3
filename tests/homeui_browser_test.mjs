@@ -1,8 +1,8 @@
 import http from "node:http";
 import {spawn} from "node:child_process";
-import {mkdtemp, mkdir, readFile, readdir, rm, writeFile} from "node:fs/promises";
+import {mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
-import {join} from "node:path";
+import {basename, dirname, join} from "node:path";
 
 const extensionRoot = "packaging/root/usr/share/wb-mqtt-homeui/extensions/umec-mqtt-v3";
 const assets = new Map();
@@ -96,10 +96,37 @@ window.openControls = async (options={}) => {
 };
 </script></body></html>`;
 
+const stockPath = "/umec-mqtt-v3/";
+let stockRole = "admin";
 const server = http.createServer((request,response) => {
-  if (assets.has(request.url)) {
+  if (request.url === stockPath) {
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(assets.get("/index.html"));
+    return;
+  }
+  if (request.url.startsWith(stockPath + "api/")) {
+    const endpoint = request.url.slice(stockPath.length + "api/".length);
+    const replies = {
+      context: {role:stockRole},
+      status: {platformMqttConnected:false},
+      config: {platform:{host:"iot.umec.space",provisioned:false}},
+      modules: {modules:[]},
+      "provisioning-status": {state:"unconfigured"}
+    };
+    response.setHeader("content-type", "application/json");
+    if (request.headers["x-umec-request"] !== "1" || !stockRole) {
+      response.statusCode = 401;
+      response.end("{}");
+    } else {
+      response.statusCode = Object.hasOwn(replies, endpoint) ? 200 : 404;
+      response.end(JSON.stringify(replies[endpoint] ?? {}));
+    }
+    return;
+  }
+  const assetPath = request.url.startsWith(stockPath) ? request.url.slice(stockPath.length - 1) : request.url;
+  if (assets.has(assetPath)) {
     response.setHeader("content-type", "text/javascript; charset=utf-8");
-    response.end(assets.get(request.url));
+    response.end(assets.get(assetPath));
     return;
   }
   response.setHeader("content-type", "text/html; charset=utf-8");
@@ -334,11 +361,32 @@ try {
     if (summary.failed) throw Error(`visual QA failures: ${summary.failed}`);
     console.log(`visual QA: ${summary.passed}/${summary.cases} passed; ${join(out,"REPORT.json")}`);
   }
+  for (const role of ["admin", "operator", null]) {
+    stockRole = role;
+    await cdp("Page.navigate", {url:`http://127.0.0.1:${port}${stockPath}`});
+    await bounded(async () => {
+      const ready = await run(`
+        if (!document.querySelector('#umec-integration')) return false;
+        const action = document.querySelector('[data-connect-action]');
+        const mounted = document.querySelector('[data-connection-state]');
+        if (${role === null}) return !mounted && !!document.querySelector('a[href="/"]');
+        return !!mounted && ${role === "admin" ? "!!action && !action.disabled" : "!action || action.disabled"};
+      `);
+      if (!ready) throw Error(`Unexpected integration page for ${role ?? "anonymous"}`);
+    }, "stock HomeUI bootstrap");
+  }
+  console.log("Stock HomeUI entry: admin, operator and signed-out states passed");
 } finally {
+  const exited = chrome.exitCode === null && chrome.signalCode === null
+    ? new Promise((resolve) => chrome.once("exit", resolve)) : Promise.resolve();
+  await Promise.race([cdp("Browser.close").catch(() => {}), exited, new Promise((resolve) => setTimeout(resolve,1200))]);
   ws.close();
   server.close();
-  const exited=new Promise((resolve)=>chrome.once("exit",resolve));
-  chrome.kill("SIGTERM");
-  await Promise.race([exited,new Promise((resolve)=>setTimeout(resolve,2000))]);
-  await rm(profile,{recursive:true,force:true,maxRetries:4,retryDelay:50});
+  if (chrome.exitCode === null && chrome.signalCode === null) chrome.kill("SIGTERM");
+  await Promise.race([exited, new Promise((resolve) => setTimeout(resolve,2500))]);
+  const resolved = await realpath(profile);
+  if (dirname(resolved) !== await realpath(tmpdir()) || !basename(resolved).startsWith("wb-task103-chromium-")) {
+    throw Error("Unexpected Chromium profile directory");
+  }
+  await rm(resolved,{recursive:true,force:true,maxRetries:12,retryDelay:100});
 }

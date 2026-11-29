@@ -1,10 +1,10 @@
 Package: wb-umec-mqtt-v3-agent
-Version: 0.6.3
+Version: 0.6.4
 Section: net
 Priority: optional
 Architecture: all
 Maintainer: UMEC <support@umec.space>
-Depends: python3, python3-paho-mqtt (>= 1.5.1-1), python3-cryptography, systemd, wb-mqtt-homeui (= 2.238.6)
+Depends: python3, python3-paho-mqtt (>= 1.5.1-1), python3-cryptography, systemd, wb-mqtt-homeui (>= 2.248.1-wb104), wb-mqtt-homeui (<< 2.248.2~)
 Conflicts: umec-agent
 Replaces: umec-agent
 Description: UMEC MQTT v3 agent for WirenBoard controllers

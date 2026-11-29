@@ -59,7 +59,7 @@ def test_pages_use_exact_public_release_and_install_urls():
     )
 
     assert content.count(
-        "releases/latest/download/wb-umec-mqtt-v3-agent_0.6.3_all.deb"
+        "releases/latest/download/wb-umec-mqtt-v3-agent_0.6.4_all.deb"
     ) == 2
     assert (
         content.count(
@@ -94,7 +94,8 @@ def test_installer_is_syntax_valid_and_fail_closed():
     assert "set -eu" in source
     assert "--proto '=https'" in source
     assert "--tlsv1.2" in source
-    assert 'HOMEUI_VERSION" != "$REQUIRED_HOMEUI_VERSION' in source
+    assert 'dpkg --compare-versions "$HOMEUI_VERSION" ge "$MIN_HOMEUI_VERSION"' in source
+    assert 'dpkg --compare-versions "$HOMEUI_VERSION" lt "$NEXT_HOMEUI_VERSION"' in source
     assert 'ACTUAL" != "$EXPECTED' in source
     assert "apt-get install -y" in source
     assert "--force-depends" not in source
