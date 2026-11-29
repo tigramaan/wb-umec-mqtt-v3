@@ -59,7 +59,7 @@ def test_pages_use_exact_public_release_and_install_urls():
     )
 
     assert content.count(
-        "releases/latest/download/wb-umec-mqtt-v3-agent_0.6.4_all.deb"
+        "releases/download/v0.6.4/wb-umec-mqtt-v3-agent_0.6.4_all.deb"
     ) == 2
     assert (
         content.count(
